@@ -4222,11 +4222,16 @@ function loadPersonas(done){
   });
 }
 
-// ---------- v35: вариант NPC поверх клона модели Давины ----------
-// v.h — целевой рост в метрах (возраст: дети ~1.2-1.35, подростки ~1.55-1.63,
-// взрослые ~1.66-1.76); v.tints — [подстрока имени материала, цвет-множитель]
-// (текстура умножается на цвет: светлая ткань перекрашивается чисто).
-// Ушки/хвост кролика (Accessory_Rabbit*) у NPC скрыты — это атрибут Давины.
+// ---------- v36: вариант NPC поверх клона модели Давины ----------
+// v.h — целевой рост (дети ~1.2-1.35, подростки ~1.55-1.63, взрослые ~1.66-1.76);
+// v.tints — [подстрока имени материала, цвет-множитель] (текстура умножается
+// на цвет); v.male — мужской пресет: сплющить грудь (J_Sec_*_Bust, scale 0.15),
+// раздвинуть плечевые суставы (UpperArm вдоль кости плеча) и скрыть HairBack
+// (коротая стрижка); v.old — сутулость (наклон UpperChest, радианы, mixer его
+// не анимирует — держится); v.chibi — крупная голова ребёнка (scale Head);
+// v.sh — сдвиг плеч ±мм для индивидуальности; v.noHoodie — скрыть худи.
+// Ушки/хвост кролика (Accessory_Rabbit*) у NPC скрыты всегда: розовые волосы,
+// ушки и хвост — атрибуты только самой Давины.
 function applyPersonaVariant(obj, v){
   if(!v) return;
   if(v.h){
@@ -4235,21 +4240,81 @@ function applyPersonaVariant(obj, v){
     obj.scale.multiplyScalar(v.h/hgt);
   }
   const tints=(v.tints||[]).map(t=>[t[0], new THREE.Color(t[1])]);
+  const _wp=new THREE.Vector3(), _lp=new THREE.Vector3();
+  obj.updateMatrixWorld(true);
   obj.traverse(o=>{
+    if(o.isBone && o.name){
+      if(v.male && /J_Sec_[LR]_Bust/.test(o.name)) o.scale.setScalar(0.15);
+      if((v.male||v.sh) && /J_Bip_[LR]_UpperArm$/.test(o.name) && o.parent){
+        // сустав плеча наружу: направление кости плеча (мир → локаль родителя)
+        o.getWorldPosition(_wp);
+        _lp.copy(o.parent.worldToLocal(_wp.clone()));
+        if(_lp.lengthSq()>1e-8) o.position.addScaledVector(_lp.normalize(),
+          (v.male?0.014:0)+(v.sh||0));
+      }
+      if(v.chibi && o.name==='J_Bip_C_Head') o.scale.setScalar(v.chibi);
+      if(v.old && o.name==='J_Bip_C_UpperChest')
+        o.quaternion.multiply(new THREE.Quaternion().setFromAxisAngle(
+          new THREE.Vector3(1,0,0), v.old));
+      return;
+    }
     if(!o.isMesh || !o.material) return;
     const multi=Array.isArray(o.material);
     const mats=multi?o.material:[o.material];
     let hide=false; const out=[];
     for(const m of mats){
       const nm=m.name||'';
-      if(nm.indexOf('Accessory_Rabbit')>=0) hide=true;
       const m2=m.clone();                       // материалы НЕ разделять между NPC
-      for(const t of tints){ if(nm.indexOf(t[0])>=0){ m2.color.multiply(t[1]); break; } }
+      // v37: группы материалов гасим точечно (Material.visible) — модель
+      // декомпозирована по материалам, сокрытие меша целиком било по лишнему
+      if(nm.indexOf('Accessory_Rabbit')>=0) m2.visible=false;   // ушки/хвост — только у Давины
+      if(v.male && nm.indexOf('HairBack')>=0) m2.visible=false; // мужская стрижка: без длинных прядей
+      if((v.male||v.old) && nm.indexOf('Onepiece')>=0) m2.visible=false; // мужчины/старик без платья: куртка+штаны
+      if(v.noHoodie && nm.indexOf('Tops_01')>=0) m2.visible=false;       // без худи
+      for(const t of tints){
+        if(nm.indexOf(t[0])>=0){
+          if(/HAIR|FaceBrow/.test(nm)){         // v37: волосы/брови — ТОЧНЫЙ цвет
+            if(m2.map){ m2.map=null; m2.needsUpdate=true; }  // (розовая база текстуры давала грязь)
+            m2.color.copy(t[1]);
+          } else {
+            m2.color.multiply(t[1]);
+          }
+          break;
+        }
+      }
       out.push(m2);
     }
     if(hide) o.visible=false;
     o.material=multi?out:out[0];
   });
+  // v37: вязаная шапка на голову — зимний маркер «другой человек», мужчинам
+  // заодно закрывает девичьи чёлки. v.cap — цвет 0xRRGGBB; v.cap===null — без шапки.
+  let headBone=null;
+  obj.traverse(o=>{ if(o.isBone && o.name==='J_Bip_C_Head') headBone=o; });
+  if(headBone && v.cap!==null){
+    const capMat=new THREE.MeshLambertMaterial({color:new THREE.Color(v.cap!==undefined?v.cap:0x3A3F4A)});
+    const cap=new THREE.Group(); cap.name='NPC_Cap';
+    const R0=0.088;                               // радиус черепа модели
+    const dome=new THREE.Mesh(new THREE.SphereGeometry(R0,14,10,0,Math.PI*2,0,Math.PI*0.52), capMat);
+    dome.scale.set(1.1,1.0,1.1); dome.castShadow=true;
+    const brim=new THREE.Mesh(new THREE.TorusGeometry(R0*1.12,0.013,8,18), capMat);
+    brim.rotation.x=Math.PI/2; brim.position.y=-0.004;
+    const pom=new THREE.Mesh(new THREE.SphereGeometry(0.024,10,8),
+      new THREE.MeshLambertMaterial({color:0xEDE6DA}));
+    pom.position.y=R0*0.95;
+    cap.add(dome,brim,pom);
+    cap.position.set(0,0.09,0);                   // выше бровей: пивот кости — у основания черепа
+    headBone.add(cap);
+  }
+  // v37: трость старика — у левого бока, строго вертикально (корневой костной
+  // иерархии не трогаем: кисть в анимации ходит — cane при кисти заваливался)
+  if(v.old){
+    const cane=new THREE.Mesh(new THREE.CylinderGeometry(0.016,0.02,0.85,8),
+      new THREE.MeshLambertMaterial({color:0x4A3A2A}));
+    cane.name='NPC_Cane'; cane.castShadow=true;
+    cane.position.set(-0.22,0.42,0.06);
+    obj.add(cane);
+  }
 }
 
 // ---------- главный цикл ----------
@@ -4338,9 +4403,18 @@ function dpLerp(a,b,t){ return a+(b-a)*t; }
 // пропорционально оставшимся; если ВСЕ 4 веса попали под правило — фолбэк на
 // указанную кость той же стороны. Геометрия/текстуры/UV не трогаются.
 function dpFixClothWeights(root){
+  // v36: на одном меше может работать НЕСКОЛЬКО правил; pin — перебить ВСЕ
+  // веса вершины на одну кость (завязки). mats — подстрока, re — регулярка.
   const RULES=[
-    // подол худи/платья в поясе бёдер: только корпус, никаких ног
-    { mats:['Tops_01_CLOTH','Onepiece_00_CLOTH'], yMin:0.60, yMax:0.99,
+    // подол худи (низ до пояса): только корпус, никаких ног
+    { mats:['Tops_01_CLOTH'], yMin:0.60, yMax:0.99,
+      drop:/UpperLeg|LowerLeg/, fbSide:'Hips' },
+    // завязки худи (узкие ленты CLOTH_01/_02; воротник CLOTH_03 не трогаем):
+    // 46% веса было на голенях — ленты дёргались за ногами и «рвались».
+    // ВНИМАНИЕ: суффикс двузначный ('_01'), поэтому в регэкспе 0[12].
+    { re:/Onepiece_00_CLOTH_0[12](\s|$)/, pin:'J_Bip_C_Chest' },
+    // пояс штанов: корпус — подол худи и пояс ходят вместе, щели между ними нет
+    { mats:['Bottoms_01_CLOTH'], yMin:0.70, yMax:0.85,
       drop:/UpperLeg|LowerLeg/, fbSide:'Hips' },
     // низ штанин: только голень, без стоп (воротник ботинка и так на голени)
     { mats:['Bottoms_01_CLOTH'], yMin:0.08, yMax:0.42,
@@ -4354,46 +4428,60 @@ function dpFixClothWeights(root){
     if(!o.isSkinnedMesh || !o.geometry || !o.skeleton) return;
     const mats=Array.isArray(o.material)?o.material:[o.material];
     const mname=(mats.map(m=>m.name||'').join(',')+' '+(o.name||''));
-    const rule=RULES.find(r=>r.mats.some(s=>mname.indexOf(s)>=0));
-    if(!rule) return;
+    const rules=RULES.filter(r=> r.re ? r.re.test(mname)
+                                       : r.mats.some(s=>mname.indexOf(s)>=0));
+    if(!rules.length) return;
     const g=o.geometry, pos=g.attributes.position,
           si=g.attributes.skinIndex, sw=g.attributes.skinWeight;
     if(!si||!sw) return;
     const bn=o.skeleton.bones.map(b=>b.name||'');
-    // индекс кости фолбэка «той же стороны» ищем по маске J_Bip_[LR]_<fbSide>
-    const fbIdx={};
-    for(const [k,nm] of bn.entries()){
-      const m=nm.match(/^J_Bip_([LR])_(.+)$/);
-      if(m && m[2].indexOf(rule.fbSide)>=0 && fbIdx[m[1]]===undefined) fbIdx[m[1]]=k;
-    }
-    let touched=0, reborn=0;
+    // индекс кости фолбэка «той же стороны» (L/R) ищем по маске J_Bip_[LR]_<fbSide>
+    const fbIdx=(rule, side)=>{
+      for(const [k,nm] of bn.entries()){
+        const m=nm.match(/^J_Bip_([LR])_(.+)$/);
+        if(m && m[1]===side && m[2].indexOf(rule.fbSide)>=0) return k;
+      }
+      return undefined;
+    };
+    let touched=0;
     for(let vi=0; vi<pos.count; vi++){
       const y=pos.getY(vi);
-      if(y<rule.yMin || y>rule.yMax) continue;
-      let dropW=0, keepSum=0, allDrop=true;
       const w=[sw.getX(vi),sw.getY(vi),sw.getZ(vi),sw.getW(vi)];
       const ix=[si.getX(vi),si.getY(vi),si.getZ(vi),si.getW(vi)];
-      for(let k=0;k<4;k++){ const nm=bn[ix[k]]||'';
-        if(rule.drop.test(nm) && w[k]>0){ dropW+=w[k]; w[k]=0; } else { keepSum+=w[k]; if(w[k]>0) allDrop=false; } }
-      if(dropW<=0) continue;
-      if(allDrop){
-        // все веса «чужие» — фолбэк: кость той же стороны, сторона по первому
-        // выброшенному имени (L/R из маски J_Bip_[LR]_)
-        let sd=null;
-        for(let k=0;k<4;k++){ const nm=bn[ix[k]]||'';
-          const m=nm.match(/^J_Bip_([LR])_/); if(m && rule.drop.test(nm)){ sd=m[1]; break; } }
-        const fb=fbIdx[sd||'L'];
-        if(fb!==undefined){
-          ix[0]=fb; ix[1]=ix[2]=ix[3]=0;
-          w[0]=1; w[1]=w[2]=w[3]=0;
-          si.setXYZW(vi,ix[0],ix[1],ix[2],ix[3]);
-          sw.setXYZW(vi,w[0],w[1],w[2],w[3]);
-          reborn++; touched++;
+      let ch=false;
+      for(const rule of rules){
+        if(rule.yMin!==undefined && y<rule.yMin) continue;   // границы независимы:
+        if(rule.yMax!==undefined && y>rule.yMax) continue;   // можно задать только одну
+        if(rule.pin){
+          const pi=bn.indexOf(rule.pin);
+          if(pi>=0){ ix[0]=pi; ix[1]=ix[2]=ix[3]=0; w[0]=1; w[1]=w[2]=w[3]=0; ch=true; }
+          continue;
         }
-        continue;
+        let dropW=0, keepSum=0, allDrop=true;
+        for(let k=0;k<4;k++){ const nm=bn[ix[k]]||'';
+          if(rule.drop.test(nm) && w[k]>0){ dropW+=w[k]; w[k]=0; }
+          else { keepSum+=w[k]; if(w[k]>0) allDrop=false; } }
+        if(dropW<=0) continue;
+        if(allDrop){
+          // все веса «чужие» — фолбэк: кость той же стороны, сторона по первому
+          // выброшенному имени (L/R из маски J_Bip_[LR]_)
+          let sd=null;
+          for(let k=0;k<4;k++){ const nm=bn[ix[k]]||'';
+            const m=nm.match(/^J_Bip_([LR])_/); if(m && rule.drop.test(nm)){ sd=m[1]; break; } }
+          const fb=fbIdx(rule, sd||'L');
+          if(fb!==undefined){
+            ix[0]=fb; ix[1]=ix[2]=ix[3]=0;
+            w[0]=1; w[1]=w[2]=w[3]=0;
+            ch=true;
+          }
+          continue;
+        }
+        const norm=keepSum>0?1/keepSum:1;
+        for(let k=0;k<4;k++) w[k]*=norm;
+        ch=true;
       }
-      const norm=keepSum>0?1/keepSum:1;
-      for(let k=0;k<4;k++) w[k]*=norm;
+      if(!ch) continue;
+      si.setXYZW(vi,ix[0],ix[1],ix[2],ix[3]);
       sw.setXYZW(vi,w[0],w[1],w[2],w[3]);
       touched++;
     }
@@ -4403,6 +4491,32 @@ function dpFixClothWeights(root){
     }
   });
   if(fixed.length) console.log('dpFixClothWeights:', fixed.join(', '));
+}
+
+// --- v36: подол худи удлиняется вниз на 2.5 см (геометрия в ПАМЯТИ, файл
+// модели не меняется). Постоянное перекрытие со штанами закрывает щель на
+// бёдрах при любом махе. Вызывать ПОСЛЕ dpFixClothWeights (правила весов
+// работают по исходным y-полосам). Геометрия общая с NPC-клонами — чинит всех.
+function dpExtendHem(root){
+  const EXT=0.025, Y0=0.624;            // нижняя кромка подола (перечень мешей)
+  root.traverse(o=>{
+    if(!o.isSkinnedMesh || !o.geometry) return;
+    const mats=Array.isArray(o.material)?o.material:[o.material];
+    const mname=(mats.map(m=>m.name||'').join(',')+' '+(o.name||''));
+    if(mname.indexOf('Tops_01_CLOTH')<0) return;
+    const p=o.geometry.attributes.position;
+    let n=0;
+    for(let i=0;i<p.count;i++){
+      const y=p.getY(i);
+      if(y<Y0){ p.setY(i, y-EXT); n++; }
+      else if(y<Y0+0.02){ p.setY(i, y-EXT*(1-(y-Y0)/0.02)); n++; }  // затухание за 2 см
+    }
+    if(n){
+      p.needsUpdate=true;
+      o.geometry.computeVertexNormals();
+      console.log('dpExtendHem: вершин', n);
+    }
+  });
 }
 
 // --- единственная точка записи ротации: rest ⊗ delta ---
@@ -4456,7 +4570,7 @@ function dpTwistAxis(node, tipName){
 
 function initDavinaProc(root, anims){
   DP.root=root;
-  if(!DP._wfix){ dpFixClothWeights(root); DP._wfix=true; }  // v35: один раз — геометрия общая с NPC-клонами
+  if(!DP._wfix){ dpFixClothWeights(root); dpExtendHem(root); DP._wfix=true; }  // v36: один раз — геометрия общая с NPC-клонами
   const B=DP.bones;
   B._list=[];
   root.traverse(o=>{ if(o.isBone){ B[o.name]=o; B._list.push(o); } });
@@ -5980,48 +6094,52 @@ function buildCity(){
   loadModelTrees();
 
   // --- люди: маршруты по тротуарам и площади (модели подставятся после загрузки) ---
-  // v35: вариант внешности каждому: рост по возрасту + цвета одежды/волос
-  // (умножение на светлую текстуру). Возраст: Цуба ~10, Мио ~8 — дети,
-  // Юки/Хана/Ая/Дзюн/Нори — подростки и молодёжь, Мина/Кайто/Рё/Сора/Гаку — взрослые.
-  const HAIR_BROWN=0xB98E5F, HAIR_DARK=0x5A5464, HAIR_BLACK=0x474451,
-        HAIR_BLOND=0xE0D29C, HAIR_AUBURN=0xBF7E50, HAIR_CHESTNUT=0xC49A66,
-        HAIR_NAVY=0x5E6288;
+  // v36: «атака клонов» снята — у каждого из 12 свой пресет: пол (male:
+  // плоская грудь, широкие плечи, короткая стрижка), рост по возрасту,
+  // цвет волос/глаз/куртки/брюк, вариация плеч (sh, ±мм), сутулость (old,
+  // рад), чиби-голова детей (chibi). Возраст: Цуба ~10, Мио ~8 — дети,
+  // Юки/Хана/Ая/Дзюн/Нори — подростки и молодёжь, остальные — взрослые,
+  // Рё — седой старик. Розовый — ТОЛЬКО у самой Давины.
+  const HAIR_BROWN=0xB98E5F, HAIR_DARK=0x5A5464, HAIR_BLOND=0xE0D29C,
+        HAIR_SILVER=0xB9BCC2, HAIR_RUST=0x99552E, HAIR_COAL=0x1D1D22,
+        HAIR_MOCHA=0x4A3426, HAIR_WALNUT=0x7A5230, HAIR_CARAMEL=0x9C6A3E,
+        HAIR_INK=0x26262E, HAIR_SAPPHIRE=0x2E3140;
   peopleSpecs.push(
     {k:'lu', n:'Мина',  path:[[14.3,-130],[14.3,-65.5],[14.3,-36.5],[14.3,-100]], spd:1.0,
-     v:{h:1.66, tints:[['HAIR',HAIR_AUBURN],['Tops_01_CLOTH',0xD9B98C],['Bottoms_01_CLOTH',0x61616C]]},
+     v:{h:1.66, sh:0.004, cap:0x8A3A2E, tints:[['HAIR',0x8A5A2E],['Tops_01_CLOTH',0x9E4A44],['Bottoms_01_CLOTH',0x4A4E5C],['EyeIris',0x6A4A2A]]},
      dlg:'Добро пожаловать в рождественскую Акихабару! Сегодня сочельник — весь город в огнях, и снег идёт.'},
     {k:'ines', n:'Юки', path:[[-14.3,-136],[-14.3,-118],[-10,-122],[-14.3,-130]], spd:0.8,
-     v:{h:1.55, tints:[['HAIR',HAIR_DARK],['Tops_01_CLOTH',0x8FC4AC],['Bottoms_01_CLOTH',0x56607C],['Shoes_01_CLOTH',0xD8D4E6]]},
+     v:{h:1.55, sh:-0.003, cap:null, tints:[['HAIR',HAIR_SAPPHIRE],['Tops_01_CLOTH',0x6FAE94],['Bottoms_01_CLOTH',0x39415E],['Shoes_01_CLOTH',0xD8D4E6],['EyeIris',0x3A5A8A]]},
      dlg:'Радио Кайкан — десять этажей аниме, фигурок и ретро-игр. Смотри: вывески ведут прямо к входу.'},
     {k:'bento', n:'Кайто', path:[[-14.3,-65],[-14.3,-37.5],[-60,-37.5],[-120,-37.5],[-60,-37],[-14.3,-37]], spd:1.2,
-     v:{h:1.74, tints:[['HAIR',HAIR_BLACK],['Tops_01_CLOTH',0x6E7188],['Bottoms_01_CLOTH',0x7E6648],['Shoes_01_CLOTH',0xD8D0BC]]},
+     v:{h:1.74, male:1, cap:0x23262E, tints:[['HAIR',HAIR_COAL],['Tops_01_CLOTH',0x2C3A55],['Bottoms_01_CLOTH',0x3A3A42],['Shoes_01_CLOTH',0xD8D0BC]]},
      dlg:'Виадук Собу-линии стоит тут с довоенных лет. Электрический город вырос из лавок под его арками.'},
     {k:'ines', n:'Дзюн', path:[[14.3,30],[14.3,90],[14.3,150],[14.3,110],[14.3,60]], spd:1.05,
-     v:{h:1.63, tints:[['HAIR',HAIR_BROWN],['Tops_01_CLOTH',0xC97A7A],['Bottoms_01_CLOTH',0x5E7355],['Shoes_01_CLOTH',0x8E8E98]]},
+     v:{h:1.63, sh:0.005, cap:0x3A5A6E, tints:[['HAIR',HAIR_BROWN],['Tops_01_CLOTH',0xC2933A],['Bottoms_01_CLOTH',0x565A44],['Shoes_01_CLOTH',0x8E8E98],['EyeIris',0x4A6A3A]]},
      dlg:'На юг — переулки с автоматами и старые лавки компонентов. А за городом холмы и дорога на юго-запад.'},
     {k:'multidao_01', n:'Рё', path:[[0,-146],[10,-146],[10,-124],[0,-124],[-10,-140]], spd:0.9,
-     v:{h:1.71, tints:[['HAIR',HAIR_BLACK],['Tops_01_CLOTH',0x8AA8C8],['Bottoms_01_CLOTH',0x61616C]]},
+     v:{h:1.68, male:1, old:-0.14, cap:null, tints:[['HAIR',HAIR_SILVER],['Tops_01_CLOTH',0x5E4A38],['Bottoms_01_CLOTH',0x494950]]},
      dlg:'Смотри — главная ёлка у станции. Говорят, в полночь с неё падает первый настоящий снег.'},
     {k:'multidao_04', n:'Сора', path:[[-40,-36],[-80,-36],[-120,-36],[-80,-35],[-40,-35]], spd:1.0,
-     v:{h:1.69, tints:[['HAIR',HAIR_DARK],['Tops_01_CLOTH',0x8E9C74],['Bottoms_01_CLOTH',0x54545E]]},
+     v:{h:1.69, male:1, cap:0x2E2A26, tints:[['HAIR',HAIR_DARK],['Tops_01_CLOTH',0x6E6A4C],['Bottoms_01_CLOTH',0x54423A]]},
      dlg:'Ясукуни-дори — широкая поперечная. Слева офисы, справа живые кварталы.'},
     {k:'lu', n:'Хана', path:[[14.3,185],[14.3,238],[14.3,195],[14.3,155]], spd:0.95,
-     v:{h:1.58, tints:[['HAIR',HAIR_BLOND],['Tops_01_CLOTH',0xD99078],['Bottoms_01_CLOTH',0x5A6488],['Shoes_01_CLOTH',0xEFD8D0]]},
+     v:{h:1.58, sh:-0.004, cap:null, tints:[['HAIR',HAIR_BLOND],['Tops_01_CLOTH',0xB85446],['Bottoms_01_CLOTH',0x46536E],['Shoes_01_CLOTH',0xEFD8D0],['EyeIris',0x8A3A3A]]},
      dlg:null},
     {k:'lu', n:'Ая', path:[[-14.3,90],[-14.3,140],[-14.3,100],[-14.3,60]], spd:1.0,
-     v:{h:1.56, tints:[['HAIR',HAIR_CHESTNUT],['Tops_01_CLOTH',0xD9C4A0],['Bottoms_01_CLOTH',0x8A8A96]]},
+     v:{h:1.56, sh:0.003, cap:0x5E3A4A, tints:[['HAIR',HAIR_INK],['Tops_01_CLOTH',0x93B384],['Bottoms_01_CLOTH',0x3E3E4A]]},
      dlg:null},
     {k:'bento', n:'Гаку', path:[[40,-36],[80,-36],[120,-36],[80,-35],[40,-35]], spd:1.1,
-     v:{h:1.76, tints:[['HAIR',HAIR_BROWN],['Tops_01_CLOTH',0x8E9C74],['Bottoms_01_CLOTH',0x54545E],['Shoes_01_CLOTH',0x8E8E98]]},
+     v:{h:1.76, male:1, cap:0x30343A, tints:[['HAIR',HAIR_MOCHA],['Tops_01_CLOTH',0x44444C],['Bottoms_01_CLOTH',0x30374E],['Shoes_01_CLOTH',0x8E8E98]]},
      dlg:null},
     {k:'ines', n:'Нори', path:[[-120,-36.3],[-170,-36.3],[-140,-36],[-100,-36]], spd:0.9,
-     v:{h:1.60, tints:[['HAIR',HAIR_NAVY],['Tops_01_CLOTH',0xB8A8C4],['Bottoms_01_CLOTH',0x866E52]]},
+     v:{h:1.60, male:1, cap:0x3A4A3E, tints:[['HAIR',HAIR_RUST],['Tops_01_CLOTH',0x49694D],['Bottoms_01_CLOTH',0x4C4C54]]},
      dlg:null},
     {k:'multidao_01', n:'Цуба', path:[[14.3,238],[14.3,218],[14.3,232],[14.3,225]], spd:0.85,
-     v:{h:1.32, tints:[['HAIR',HAIR_CHESTNUT],['Tops_01_CLOTH',0xD9B860]]},
+     v:{h:1.32, male:1, chibi:1.22, cap:0xC87A3A, tints:[['HAIR',HAIR_WALNUT],['Tops_01_CLOTH',0xC87A3A],['Bottoms_01_CLOTH',0x3A4160]]},
      dlg:null},
     {k:'multidao_04', n:'Мио', path:[[-10,-162],[0,-166],[10,-162],[0,-156]], spd:1.0,
-     v:{h:1.22, tints:[['Tops_01_CLOTH',0xA894C8],['Bottoms_01_CLOTH',0xA8889C]]},
+     v:{h:1.22, chibi:1.28, cap:0x9A8CC2, tints:[['HAIR',HAIR_CARAMEL],['Tops_01_CLOTH',0x9A8CC2],['Bottoms_01_CLOTH',0x5E4456],['EyeIris',0x7A4A8A]]},
      dlg:null},
   );
 }
