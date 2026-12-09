@@ -537,11 +537,16 @@ function loadPersonas(done){
   });
 }
 
-// ---------- v35: вариант NPC поверх клона модели Давины ----------
-// v.h — целевой рост в метрах (возраст: дети ~1.2-1.35, подростки ~1.55-1.63,
-// взрослые ~1.66-1.76); v.tints — [подстрока имени материала, цвет-множитель]
-// (текстура умножается на цвет: светлая ткань перекрашивается чисто).
-// Ушки/хвост кролика (Accessory_Rabbit*) у NPC скрыты — это атрибут Давины.
+// ---------- v36: вариант NPC поверх клона модели Давины ----------
+// v.h — целевой рост (дети ~1.2-1.35, подростки ~1.55-1.63, взрослые ~1.66-1.76);
+// v.tints — [подстрока имени материала, цвет-множитель] (текстура умножается
+// на цвет); v.male — мужской пресет: сплющить грудь (J_Sec_*_Bust, scale 0.15),
+// раздвинуть плечевые суставы (UpperArm вдоль кости плеча) и скрыть HairBack
+// (коротая стрижка); v.old — сутулость (наклон UpperChest, радианы, mixer его
+// не анимирует — держится); v.chibi — крупная голова ребёнка (scale Head);
+// v.sh — сдвиг плеч ±мм для индивидуальности; v.noHoodie — скрыть худи.
+// Ушки/хвост кролика (Accessory_Rabbit*) у NPC скрыты всегда: розовые волосы,
+// ушки и хвост — атрибуты только самой Давины.
 function applyPersonaVariant(obj, v){
   if(!v) return;
   if(v.h){
@@ -550,14 +555,33 @@ function applyPersonaVariant(obj, v){
     obj.scale.multiplyScalar(v.h/hgt);
   }
   const tints=(v.tints||[]).map(t=>[t[0], new THREE.Color(t[1])]);
+  const _wp=new THREE.Vector3(), _lp=new THREE.Vector3();
+  obj.updateMatrixWorld(true);
   obj.traverse(o=>{
+    if(o.isBone && o.name){
+      if(v.male && /J_Sec_[LR]_Bust/.test(o.name)) o.scale.setScalar(0.15);
+      if((v.male||v.sh) && /J_Bip_[LR]_UpperArm$/.test(o.name) && o.parent){
+        // сустав плеча наружу: направление кости плеча (мир → локаль родителя)
+        o.getWorldPosition(_wp);
+        _lp.copy(o.parent.worldToLocal(_wp.clone()));
+        if(_lp.lengthSq()>1e-8) o.position.addScaledVector(_lp.normalize(),
+          (v.male?0.014:0)+(v.sh||0));
+      }
+      if(v.chibi && o.name==='J_Bip_C_Head') o.scale.setScalar(v.chibi);
+      if(v.old && o.name==='J_Bip_C_UpperChest')
+        o.quaternion.multiply(new THREE.Quaternion().setFromAxisAngle(
+          new THREE.Vector3(1,0,0), v.old));
+      return;
+    }
     if(!o.isMesh || !o.material) return;
     const multi=Array.isArray(o.material);
     const mats=multi?o.material:[o.material];
     let hide=false; const out=[];
     for(const m of mats){
       const nm=m.name||'';
-      if(nm.indexOf('Accessory_Rabbit')>=0) hide=true;
+      if(nm.indexOf('Accessory_Rabbit')>=0) hide=true;      // ушки/хвост — только у Давины
+      if(v.male && nm.indexOf('HairBack')>=0) hide=true;    // мужская короткая стрижка
+      if(v.noHoodie && nm.indexOf('Tops_01')>=0) hide=true; // без худи: рубашка+штаны
       const m2=m.clone();                       // материалы НЕ разделять между NPC
       for(const t of tints){ if(nm.indexOf(t[0])>=0){ m2.color.multiply(t[1]); break; } }
       out.push(m2);

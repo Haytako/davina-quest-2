@@ -43,9 +43,18 @@ function dpLerp(a,b,t){ return a+(b-a)*t; }
 // пропорционально оставшимся; если ВСЕ 4 веса попали под правило — фолбэк на
 // указанную кость той же стороны. Геометрия/текстуры/UV не трогаются.
 function dpFixClothWeights(root){
+  // v36: на одном меше может работать НЕСКОЛЬКО правил; pin — перебить ВСЕ
+  // веса вершины на одну кость (завязки). mats — подстрока, re — регулярка.
   const RULES=[
-    // подол худи/платья в поясе бёдер: только корпус, никаких ног
-    { mats:['Tops_01_CLOTH','Onepiece_00_CLOTH'], yMin:0.60, yMax:0.99,
+    // подол худи (низ до пояса): только корпус, никаких ног
+    { mats:['Tops_01_CLOTH'], yMin:0.60, yMax:0.99,
+      drop:/UpperLeg|LowerLeg/, fbSide:'Hips' },
+    // завязки худи (узкие ленты CLOTH_01/_02; воротник CLOTH_03 не трогаем):
+    // 46% веса было на голенях — ленты дёргались за ногами и «рвались».
+    // ВНИМАНИЕ: суффикс двузначный ('_01'), поэтому в регэкспе 0[12].
+    { re:/Onepiece_00_CLOTH_0[12](\s|$)/, pin:'J_Bip_C_Chest' },
+    // пояс штанов: корпус — подол худи и пояс ходят вместе, щели между ними нет
+    { mats:['Bottoms_01_CLOTH'], yMin:0.70, yMax:0.85,
       drop:/UpperLeg|LowerLeg/, fbSide:'Hips' },
     // низ штанин: только голень, без стоп (воротник ботинка и так на голени)
     { mats:['Bottoms_01_CLOTH'], yMin:0.08, yMax:0.42,
@@ -59,46 +68,60 @@ function dpFixClothWeights(root){
     if(!o.isSkinnedMesh || !o.geometry || !o.skeleton) return;
     const mats=Array.isArray(o.material)?o.material:[o.material];
     const mname=(mats.map(m=>m.name||'').join(',')+' '+(o.name||''));
-    const rule=RULES.find(r=>r.mats.some(s=>mname.indexOf(s)>=0));
-    if(!rule) return;
+    const rules=RULES.filter(r=> r.re ? r.re.test(mname)
+                                       : r.mats.some(s=>mname.indexOf(s)>=0));
+    if(!rules.length) return;
     const g=o.geometry, pos=g.attributes.position,
           si=g.attributes.skinIndex, sw=g.attributes.skinWeight;
     if(!si||!sw) return;
     const bn=o.skeleton.bones.map(b=>b.name||'');
-    // индекс кости фолбэка «той же стороны» ищем по маске J_Bip_[LR]_<fbSide>
-    const fbIdx={};
-    for(const [k,nm] of bn.entries()){
-      const m=nm.match(/^J_Bip_([LR])_(.+)$/);
-      if(m && m[2].indexOf(rule.fbSide)>=0 && fbIdx[m[1]]===undefined) fbIdx[m[1]]=k;
-    }
-    let touched=0, reborn=0;
+    // индекс кости фолбэка «той же стороны» (L/R) ищем по маске J_Bip_[LR]_<fbSide>
+    const fbIdx=(rule, side)=>{
+      for(const [k,nm] of bn.entries()){
+        const m=nm.match(/^J_Bip_([LR])_(.+)$/);
+        if(m && m[1]===side && m[2].indexOf(rule.fbSide)>=0) return k;
+      }
+      return undefined;
+    };
+    let touched=0;
     for(let vi=0; vi<pos.count; vi++){
       const y=pos.getY(vi);
-      if(y<rule.yMin || y>rule.yMax) continue;
-      let dropW=0, keepSum=0, allDrop=true;
       const w=[sw.getX(vi),sw.getY(vi),sw.getZ(vi),sw.getW(vi)];
       const ix=[si.getX(vi),si.getY(vi),si.getZ(vi),si.getW(vi)];
-      for(let k=0;k<4;k++){ const nm=bn[ix[k]]||'';
-        if(rule.drop.test(nm) && w[k]>0){ dropW+=w[k]; w[k]=0; } else { keepSum+=w[k]; if(w[k]>0) allDrop=false; } }
-      if(dropW<=0) continue;
-      if(allDrop){
-        // все веса «чужие» — фолбэк: кость той же стороны, сторона по первому
-        // выброшенному имени (L/R из маски J_Bip_[LR]_)
-        let sd=null;
-        for(let k=0;k<4;k++){ const nm=bn[ix[k]]||'';
-          const m=nm.match(/^J_Bip_([LR])_/); if(m && rule.drop.test(nm)){ sd=m[1]; break; } }
-        const fb=fbIdx[sd||'L'];
-        if(fb!==undefined){
-          ix[0]=fb; ix[1]=ix[2]=ix[3]=0;
-          w[0]=1; w[1]=w[2]=w[3]=0;
-          si.setXYZW(vi,ix[0],ix[1],ix[2],ix[3]);
-          sw.setXYZW(vi,w[0],w[1],w[2],w[3]);
-          reborn++; touched++;
+      let ch=false;
+      for(const rule of rules){
+        if(rule.yMin!==undefined && y<rule.yMin) continue;   // границы независимы:
+        if(rule.yMax!==undefined && y>rule.yMax) continue;   // можно задать только одну
+        if(rule.pin){
+          const pi=bn.indexOf(rule.pin);
+          if(pi>=0){ ix[0]=pi; ix[1]=ix[2]=ix[3]=0; w[0]=1; w[1]=w[2]=w[3]=0; ch=true; }
+          continue;
         }
-        continue;
+        let dropW=0, keepSum=0, allDrop=true;
+        for(let k=0;k<4;k++){ const nm=bn[ix[k]]||'';
+          if(rule.drop.test(nm) && w[k]>0){ dropW+=w[k]; w[k]=0; }
+          else { keepSum+=w[k]; if(w[k]>0) allDrop=false; } }
+        if(dropW<=0) continue;
+        if(allDrop){
+          // все веса «чужие» — фолбэк: кость той же стороны, сторона по первому
+          // выброшенному имени (L/R из маски J_Bip_[LR]_)
+          let sd=null;
+          for(let k=0;k<4;k++){ const nm=bn[ix[k]]||'';
+            const m=nm.match(/^J_Bip_([LR])_/); if(m && rule.drop.test(nm)){ sd=m[1]; break; } }
+          const fb=fbIdx(rule, sd||'L');
+          if(fb!==undefined){
+            ix[0]=fb; ix[1]=ix[2]=ix[3]=0;
+            w[0]=1; w[1]=w[2]=w[3]=0;
+            ch=true;
+          }
+          continue;
+        }
+        const norm=keepSum>0?1/keepSum:1;
+        for(let k=0;k<4;k++) w[k]*=norm;
+        ch=true;
       }
-      const norm=keepSum>0?1/keepSum:1;
-      for(let k=0;k<4;k++) w[k]*=norm;
+      if(!ch) continue;
+      si.setXYZW(vi,ix[0],ix[1],ix[2],ix[3]);
       sw.setXYZW(vi,w[0],w[1],w[2],w[3]);
       touched++;
     }
@@ -108,6 +131,32 @@ function dpFixClothWeights(root){
     }
   });
   if(fixed.length) console.log('dpFixClothWeights:', fixed.join(', '));
+}
+
+// --- v36: подол худи удлиняется вниз на 2.5 см (геометрия в ПАМЯТИ, файл
+// модели не меняется). Постоянное перекрытие со штанами закрывает щель на
+// бёдрах при любом махе. Вызывать ПОСЛЕ dpFixClothWeights (правила весов
+// работают по исходным y-полосам). Геометрия общая с NPC-клонами — чинит всех.
+function dpExtendHem(root){
+  const EXT=0.025, Y0=0.624;            // нижняя кромка подола (перечень мешей)
+  root.traverse(o=>{
+    if(!o.isSkinnedMesh || !o.geometry) return;
+    const mats=Array.isArray(o.material)?o.material:[o.material];
+    const mname=(mats.map(m=>m.name||'').join(',')+' '+(o.name||''));
+    if(mname.indexOf('Tops_01_CLOTH')<0) return;
+    const p=o.geometry.attributes.position;
+    let n=0;
+    for(let i=0;i<p.count;i++){
+      const y=p.getY(i);
+      if(y<Y0){ p.setY(i, y-EXT); n++; }
+      else if(y<Y0+0.02){ p.setY(i, y-EXT*(1-(y-Y0)/0.02)); n++; }  // затухание за 2 см
+    }
+    if(n){
+      p.needsUpdate=true;
+      o.geometry.computeVertexNormals();
+      console.log('dpExtendHem: вершин', n);
+    }
+  });
 }
 
 // --- единственная точка записи ротации: rest ⊗ delta ---
@@ -161,7 +210,7 @@ function dpTwistAxis(node, tipName){
 
 function initDavinaProc(root, anims){
   DP.root=root;
-  if(!DP._wfix){ dpFixClothWeights(root); DP._wfix=true; }  // v35: один раз — геометрия общая с NPC-клонами
+  if(!DP._wfix){ dpFixClothWeights(root); dpExtendHem(root); DP._wfix=true; }  // v36: один раз — геометрия общая с NPC-клонами
   const B=DP.bones;
   B._list=[];
   root.traverse(o=>{ if(o.isBone){ B[o.name]=o; B._list.push(o); } });

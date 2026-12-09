@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Сборка DAVINA QUEST 2 v35 — РОЖДЕСТВЕНСКАЯ ИСТОРИЯ, M1.
+"""Сборка DAVINA QUEST 2 v36 — РОЖДЕСТВЕНСКАЯ ИСТОРИЯ, M1.
 Инлайнит three.min.js, GLTFLoader, base64 GLB-персонажей и модули (core/city)
 в один самодостаточный HTML, работающий с file:// без сети.
 v33: модель Давины davina_v2.glb — сборка пользователя из Blender без сжатия
@@ -9,13 +9,18 @@ v34: геометрические оси рук, махи/локти в фазе
 v35: веса одежды на стыках (подол худи / штанины) правятся в памяти при
 загрузке (dpFixClothWeights); все NPC — аниме-варианты модели Давины
 (перекраска материалов + рост по возрасту + без ушек/хвоста), старые
-GLB lu/bento/ines/multidao из сборки убраны."""
+GLB lu/bento/ines/multidao из сборки убраны.
+v36: правила весов v2 (завязки худи → грудь; пояс штанов → таз; v35 правил
+не те меши — Onepiece оказался завязками); «атака клонов» снята: у каждого
+из 12 NPC свой пресет — мужской силуэт (плоская грудь, широкие плечи,
+короткая стрижка без HairBack), сутулость старика, чиби-головы детей,
+свой цвет волос/глаз/одежды; розовое — только у Давины."""
 import base64, json, os, sys
 
 BASE = "/home/z/my-project/scripts/v32"
 PEOPLE = "/home/z/my-project/scripts/assets/people"
 TREES = "/home/z/my-project/scripts/v32/assets_trees"
-OUT = "/home/z/my-project/download/void-rift/dist/void-rift-v35.html"
+OUT = "/home/z/my-project/download/void-rift/dist/void-rift-v36.html"
 
 ASSETS = {
     # v35: единственная модель человека — Давина; NPC — её перекрашенные клоны
