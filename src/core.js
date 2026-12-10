@@ -59,7 +59,7 @@ function terrainH(x,z){
 // ---------- рендер ----------
 function initRenderer(){
   const canvas = document.getElementById('game-canvas');
-  const r = new THREE.WebGLRenderer({canvas, antialias:true, powerPreference:'high-performance'});
+  const r = new THREE.WebGLRenderer({canvas, antialias:true, powerPreference:'high-performance', preserveDrawingBuffer:true}); // v39: буфер сохраняется — скриншоты пользователя и headless-проверки работают
   r.setSize(innerWidth, innerHeight);
   r.setPixelRatio(Math.min(devicePixelRatio,2));
   r.outputEncoding = THREE.sRGBEncoding;
@@ -250,15 +250,29 @@ function roadTexture(){
 // 4 InstancedMesh вместо прежних «стволов-столбов с шарами-кронами»
 const COUNTRY_TREE_FILES=['country_1','country_2','country_3','country_4'];
 const COUNTRY_TREE_COUNT=[75,60,55,40];  // всего ~230
-function initTrees(){
+// ---------- универсальная загрузка GLB (v39) ----------
+// Два режима:
+//   ASSET_B64  — самодостаточный билд dist/ (модели зашиты base64, работает
+//                офлайн с file://);
+//   ASSET_URLS — Pages-режим корневого index.html: модели грузятся прямо из
+//                репозитория (assets/davina_v2.glb, src/assets_trees/*.glb).
+//                Файлы на GitHub сверены побайтово с локальными по git blob SHA.
+function dqLoadGLB(key, done){
   const loader=new THREE.GLTFLoader();
-  let left=COUNTRY_TREE_FILES.length;
-  COUNTRY_TREE_FILES.forEach((name,vi)=>{
-    const b64=ASSET_B64[name].split(',')[1];
-    const bin=atob(b64);
+  const fail=(err)=>{ console.warn('GLB не загружен:',key,err); done(null); };
+  if(typeof ASSET_B64!=='undefined' && ASSET_B64[key]){
+    const bin=atob(ASSET_B64[key].split('base64,').pop());
     const buf=new Uint8Array(bin.length);
     for(let i=0;i<bin.length;i++) buf[i]=bin.charCodeAt(i);
-    loader.parse(buf.buffer,'',gltf=>{
+    loader.parse(buf.buffer,'',done,fail);
+  } else if(typeof ASSET_URLS!=='undefined' && ASSET_URLS[key]){
+    loader.load(ASSET_URLS[key],done,undefined,fail);
+  } else fail('нет ни ASSET_B64, ни ASSET_URLS');
+}
+function initTrees(){
+  let left=COUNTRY_TREE_FILES.length;
+  COUNTRY_TREE_FILES.forEach((name,vi)=>{
+    dqLoadGLB(name, gltf=>{
       let geo=null, mat=null;
       gltf.scene.traverse(o=>{ if(o.isMesh && !geo){ geo=o.geometry; mat=o.material; } });
       if(!geo) return;
@@ -292,7 +306,7 @@ function initTrees(){
       G.stats.trees=(G.stats.trees||0)+placed;
       G.stats.countryModels=(G.stats.countryModels||0)+1;
       if(--left===0) window.CITY_STATS=G.stats;
-    },()=>{ console.warn('загородное дерево не декодировано:', name); if(--left===0) window.CITY_STATS=G.stats; });
+    });
   });
 }
 
@@ -501,15 +515,14 @@ function cloneSkinned(src){
 
 // ---------- загрузка GLB-персонажей ----------
 function loadPersonas(done){
-  const loader=new THREE.GLTFLoader();
-  const names=Object.keys(ASSET_B64);
+  const names=Object.keys((typeof ASSET_B64!=='undefined')?ASSET_B64:
+                          (typeof ASSET_URLS!=='undefined')?ASSET_URLS:{});
+  if(!names.length){ console.warn('нет источников моделей'); done&&done(); return; }
   let left=names.length;
   G.personas={}; G.personaAnims={};
   names.forEach(key=>{
-    const bin=atob(ASSET_B64[key].split('base64,')[1]);
-    const buf=new Uint8Array(bin.length);
-    for(let i=0;i<bin.length;i++) buf[i]=bin.charCodeAt(i);
-    loader.parse(buf.buffer, '', gltf=>{
+    dqLoadGLB(key, gltf=>{
+      if(!gltf){ if(--left===0){ buildDavina(); done&&done(); } return; }
       const root=gltf.scene;
       const box=new THREE.Box3().setFromObject(root);
       const h=Math.max(0.001, box.max.y-box.min.y);
@@ -518,22 +531,12 @@ function loadPersonas(done){
       G.personas[key]=root;
       G.personaAnims[key]=gltf.animations||[];
       if(--left===0){
-        // v35: NPC-персонажи — варианты модели Давины (аниме-стиль как у игрока).
-        // Старые «страшненькие» GLB (lu/bento/ines/multidao_*) убраны из сборки:
-        // каждый walker клонируется из davina_v2.glb, затем applyPersonaVariant
-        // красит материалы и задаёт рост по возрасту. Геометрия общая —
-        // dpFixClothWeights (вес одежды на стыках) чинит и NPC автоматически.
-        if(G.personas['davina']){
-          ['lu','bento','ines','multidao_01','multidao_04'].forEach(k=>{
-            if(!G.personas[k]){
-              G.personas[k]=G.personas['davina'];
-              G.personaAnims[k]=G.personaAnims['davina']||[];
-            }
-          });
-        }
+        // v35/v39: NPC-персонажи — варианты модели Давины (аниме-стиль как у
+        // игрока); все пресеты людей в city.js теперь k:'davina', алиасы старых
+        // GLB (lu/bento/ines/multidao) больше не нужны.
         buildDavina(); done&&done();
       }
-    }, err=>{ console.warn('persona fail',key,err); if(--left===0){ buildDavina(); done&&done(); } });
+    });
   });
 }
 
@@ -579,16 +582,57 @@ function applyPersonaVariant(obj, v){
     let hide=false; const out=[];
     for(const m of mats){
       const nm=m.name||'';
-      if(nm.indexOf('Accessory_Rabbit')>=0) hide=true;      // ушки/хвост — только у Давины
-      if(v.male && nm.indexOf('HairBack')>=0) hide=true;    // мужская короткая стрижка
-      if(v.noHoodie && nm.indexOf('Tops_01')>=0) hide=true; // без худи: рубашка+штаны
       const m2=m.clone();                       // материалы НЕ разделять между NPC
-      for(const t of tints){ if(nm.indexOf(t[0])>=0){ m2.color.multiply(t[1]); break; } }
+      // v37: группы материалов гасим точечно (Material.visible) — модель
+      // декомпозирована по материалам, сокрытие меша целиком било по лишнему
+      if(nm.indexOf('Accessory_Rabbit')>=0) m2.visible=false;   // ушки/хвост — только у Давины
+      if(v.male && nm.indexOf('HairBack')>=0) m2.visible=false; // мужская стрижка: без длинных прядей
+      if((v.male||v.old) && nm.indexOf('Onepiece')>=0) m2.visible=false; // мужчины/старик без платья: куртка+штаны
+      if(v.noHoodie && nm.indexOf('Tops_01')>=0) m2.visible=false;       // без худи
+      for(const t of tints){
+        if(nm.indexOf(t[0])>=0){
+          if(/HAIR|FaceBrow/.test(nm)){         // v37: волосы/брови — ТОЧНЫЙ цвет
+            if(m2.map){ m2.map=null; m2.needsUpdate=true; }  // (розовая база текстуры давала грязь)
+            m2.color.copy(t[1]);
+          } else {
+            m2.color.multiply(t[1]);
+          }
+          break;
+        }
+      }
       out.push(m2);
     }
     if(hide) o.visible=false;
     o.material=multi?out:out[0];
   });
+  // v37: вязаная шапка на голову — зимний маркер «другой человек», мужчинам
+  // заодно закрывает девичьи чёлки. v.cap — цвет 0xRRGGBB; v.cap===null — без шапки.
+  let headBone=null;
+  obj.traverse(o=>{ if(o.isBone && o.name==='J_Bip_C_Head') headBone=o; });
+  if(headBone && v.cap!==null){
+    const capMat=new THREE.MeshLambertMaterial({color:new THREE.Color(v.cap!==undefined?v.cap:0x3A3F4A)});
+    const cap=new THREE.Group(); cap.name='NPC_Cap';
+    const R0=0.088;                               // радиус черепа модели
+    const dome=new THREE.Mesh(new THREE.SphereGeometry(R0,14,10,0,Math.PI*2,0,Math.PI*0.52), capMat);
+    dome.scale.set(1.1,1.0,1.1); dome.castShadow=true;
+    const brim=new THREE.Mesh(new THREE.TorusGeometry(R0*1.12,0.013,8,18), capMat);
+    brim.rotation.x=Math.PI/2; brim.position.y=-0.004;
+    const pom=new THREE.Mesh(new THREE.SphereGeometry(0.024,10,8),
+      new THREE.MeshLambertMaterial({color:0xEDE6DA}));
+    pom.position.y=R0*0.95;
+    cap.add(dome,brim,pom);
+    cap.position.set(0,0.09,0);                   // выше бровей: пивот кости — у основания черепа
+    headBone.add(cap);
+  }
+  // v37: трость старика — у левого бока, строго вертикально (корневой костной
+  // иерархии не трогаем: кисть в анимации ходит — cane при кисти заваливался)
+  if(v.old){
+    const cane=new THREE.Mesh(new THREE.CylinderGeometry(0.016,0.02,0.85,8),
+      new THREE.MeshLambertMaterial({color:0x4A3A2A}));
+    cane.name='NPC_Cane'; cane.castShadow=true;
+    cane.position.set(-0.22,0.42,0.06);
+    obj.add(cane);
+  }
 }
 
 // ---------- главный цикл ----------
