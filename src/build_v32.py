@@ -1,26 +1,35 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Сборка DAVINA QUEST 2 v36 — РОЖДЕСТВЕНСКАЯ ИСТОРИЯ, M1.
-Инлайнит three.min.js, GLTFLoader, base64 GLB-персонажей и модули (core/city)
-в один самодостаточный HTML, работающий с file:// без сети.
-v33: модель Давины davina_v2.glb — сборка пользователя из Blender без сжатия
-(текстуры в оригинале, Body заскинён, одежда doubleSided) + ретаргет 4 клипов.
-v34: геометрические оси рук, махи/локти в фазе своего маха.
-v35: веса одежды на стыках (подол худи / штанины) правятся в памяти при
-загрузке (dpFixClothWeights); все NPC — аниме-варианты модели Давины
-(перекраска материалов + рост по возрасту + без ушек/хвоста), старые
-GLB lu/bento/ines/multidao из сборки убраны.
-v36: правила весов v2 (завязки худи → грудь; пояс штанов → таз; v35 правил
-не те меши — Onepiece оказался завязками); «атака клонов» снята: у каждого
-из 12 NPC свой пресет — мужской силуэт (плоская грудь, широкие плечи,
-короткая стрижка без HairBack), сутулость старика, чиби-головы детей,
-свой цвет волос/глаз/одежды; розовое — только у Давины."""
+"""Сборка DAVINA QUEST 2 v39 — РОЖДЕСТВЕНСКАЯ ИСТОРИЯ, M1.
+Два режима вывода:
+  1) dist/davina-quest-2-v39.html — самодостаточный билд (three.js, GLTFLoader,
+     base64 GLB персонажей и модули зашиты внутрь; работает офлайн с file://);
+  2) index.html (корень репозитория) — Pages-режим: ТОНКИЙ вход (~5 КБ),
+     который грузит three.min.js/GLTFLoader/core.js/city.js/davina_proc.js
+     из src/ и модели (assets/davina_v2.glb, src/assets_trees/*.glb) прямо из
+     репозитория — файлы там уже есть и сверены побайтово с локальными по
+     git blob SHA. Это позволяет обновлять игру на GitHub Pages маленькими
+     коммитами через API (13 МБ билд через contents API не положить).
+v39 — «чистая переработка анимации людей» (разбор GLB скриптами
+scripts/dq2_analyze_glb.py и scripts/dq2_analyze_anims.py):
+1) Причина «взрыва обуви у NPC» найдена: NPC ходили mixer-клипом 'andar'
+   (стопа до 85°, бедро 45°) — на пользовательской раскраске весов это рвало
+   обувь/штанины. У Давины шаг задушен (v34). Теперь ВСЕ ходят процедурой:
+   davina_proc.js переписан на фабрику makeProcAnim — у каждого NPC свой
+   инстанс (кости/rest/фазы), mixer у NPC снят совсем.
+2) Причина «лент между ног» найдена: правило v36/v38 пинило Onepiece_01/02
+   к груди, а это ПОДВЯЗКИ на ногах + бантики на груди — их исходные веса
+   корректны. Правило удалено, веса файла не трогаются.
+3) Алиасы старых GLB (lu/bento/ines/multidao) убраны — все 12 NPC k:'davina'.
+v37: NPC читаются как РАЗНЫЕ люди — точный цвет волос/бровей, мужчины/старик
+без платья, вязаные шапки с помпоном, трость старика; dist — davina-quest-2."""
 import base64, json, os, sys
 
 BASE = "/home/z/my-project/scripts/v32"
 PEOPLE = "/home/z/my-project/scripts/assets/people"
 TREES = "/home/z/my-project/scripts/v32/assets_trees"
-OUT = "/home/z/my-project/download/void-rift/dist/void-rift-v36.html"
+OUT = "/home/z/my-project/download/void-rift/dist/davina-quest-2-v39.html"
+OUT_PAGES = "/home/z/my-project/download/github-upload/index.html"  # Pages-режим: тонкий вход репозитория
 
 ASSETS = {
     # v35: единственная модель человека — Давина; NPC — её перекрашенные клоны
@@ -63,6 +72,29 @@ def main():
     os.makedirs(os.path.dirname(OUT), exist_ok=True)
     with open(OUT, "w", encoding="utf-8") as f: f.write(out)
     print(f"OK -> {OUT}  ({os.path.getsize(OUT)/1e6:.1f} MB)")
+
+    # ---------- Pages-режим (v39): тонкий корневой index.html ----------
+    # Модели НЕ зашиты: index.html грузит их прямо из репозитория —
+    #   assets/davina_v2.glb и src/assets_trees/*.glb (файлы там уже есть,
+    #   побайтово сверены с локальными по git blob SHA). Это позволяет
+    #   обновлять игру на GitHub Pages маленькими коммитами через API.
+    urls = {"davina": "assets/davina_v2.glb"}
+    for _t in ASSETS:
+        if _t != "davina":
+            urls[_t] = f"src/assets_trees/{_t}.glb"
+    pages = (tpl
+        .replace('<script>/*__THREE_MIN__*/</script>',  '<script src="src/three.min.js"></script>')
+        .replace('<script>/*__GLTF_LOADER__*/</script>','<script src="src/GLTFLoader.js"></script>')
+        .replace('<script>/*__ASSETS__*/</script>',     '<script>const ASSET_URLS=' + json.dumps(urls) + ';</script>')
+        .replace('<script>/*__CORE__*/</script>',       '<script src="src/core.js"></script>')
+        .replace('<script>/*__DAVINA_PROC__*/</script>','<script src="src/davina_proc.js"></script>')
+        .replace('<script>/*__CITY__*/</script>',       '<script src="src/city.js"></script>'))
+    for ph in ("__THREE_MIN__", "__GLTF_LOADER__", "__DAVINA_PROC__", "__ASSETS__", "__CORE__", "__CITY__"):
+        if ph in pages:
+            print(f"FAIL: pages placeholder {ph} не заменён"); sys.exit(1)
+    os.makedirs(os.path.dirname(OUT_PAGES), exist_ok=True)
+    with open(OUT_PAGES, "w", encoding="utf-8") as f: f.write(pages)
+    print(f"OK -> {OUT_PAGES}  ({os.path.getsize(OUT_PAGES)/1e3:.1f} KB, Pages-режим)")
 
 if __name__ == "__main__":
     main()
