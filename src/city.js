@@ -648,35 +648,31 @@ function makePerson(key, name, path, speed, dialog, v){
   obj.position.set(path[0][0], 0, path[0][1]);
   if(path.length>1) obj.rotation.y=Math.atan2(path[1][0]-path[0][0], path[1][1]-path[0][1]);
   G.scene.add(obj);
-  const clips=(G.personaAnims && G.personaAnims[key])||[];
-  const mixer=new THREE.AnimationMixer(obj);
-  const act={};
-  for(const c of clips) act[c.name]=mixer.clipAction(c);
-  if(act['parado']) act['parado'].play();
+  // v39: процедурная анимация вместо mixer-клипа 'andar'. Причина замера по
+  // GLB: клип махал стопой на 85° и бедром на 45° — на хрупкой пользовательской
+  // раскраске весов это рвало обувь и штанины («взрыв обуви у NPC»). Процедурный
+  // шаг с задушенными амплитудами (v34) — тот же, что у Давины. Инстанс создаётся
+  // ПОСЛЕ applyPersonaVariant — сутулость/чиби-голова входят в rest-кэш.
+  const proc=makeProcAnim(obj, (G.personaAnims&&G.personaAnims[key])||[]);
   const w={ obj, path, idx:1, speed:speed||1.1, wait:0, t:Math.random()*10, name, dialog,
-            mixer, act, cur:act['parado']||null };
-  w.setAct=(name2,fade)=>{
-    const want=w.act[name2];
-    if(!want || want===w.cur) return;
-    if(w.cur) w.cur.fadeOut(fade||0.22);
-    want.reset().fadeIn(fade||0.22).play();
-    w.cur=want;
-  };
+            proc };
   w.update=(dt)=>{
     w.t+=dt;
     const target=w.path[w.idx];
     const dx=target[0]-w.obj.position.x, dz=target[1]-w.obj.position.z;
     const d=Math.hypot(dx,dz);
-    if(w.wait>0){ w.wait-=dt; w.setAct('parado'); }
+    let walking=false;
+    if(w.wait>0){ w.wait-=dt; }                                   // стоит: idle-поза
     else if(d<0.35){ w.idx=(w.idx+1)%w.path.length; w.wait=0.6+Math.random()*1.8; }
     else {
       const step=Math.min(d, w.speed*dt);
       w.obj.position.x+=dx/d*step;
       w.obj.position.z+=dz/d*step;
       w.obj.rotation.y=Math.atan2(dx,dz);
-      w.setAct('andar');           // настоящая походка вместо синус-подпрыгивания
+      walking=true;                                              // шаг к цели
     }
-    w.mixer.update(dt);
+    w.proc.update(dt, {moving:walking, run:false, onGround:true,
+                       spd:(w.speed||1.1)/1.1});                 // темп под скорость NPC
   };
   G.walkers.push(w);
   if(dialog) TALKERS.push(w);
@@ -910,15 +906,11 @@ const XMAS_MODEL=[[-38,-128,6.2],[30,-124,7.0],[-40,-160,6.2]]; // вместо 
 const TREE_WINTER=['PineTree_Snow_1','PineTree_Snow_2','PineTree_Snow_3','CommonTree_Snow_1','BirchTree_Snow_1'];
 const TREE_GREEN=['PineTree_1','PineTree_2','PineTree_3'];
 function loadModelTrees(){
-  const loader=new THREE.GLTFLoader();
   const proto={winter:[],green:[]};
   let left=TREE_WINTER.length+TREE_GREEN.length;
   function decode(name,kind){
-    const b64=ASSET_B64[name].split(',')[1];
-    const bin=atob(b64);
-    const buf=new Uint8Array(bin.length);
-    for(let i=0;i<bin.length;i++) buf[i]=bin.charCodeAt(i);
-    loader.parse(buf.buffer,'',gltf=>{
+    dqLoadGLB(name, gltf=>{
+      if(!gltf){ console.warn('дерево не загружено:', name); if(--left===0) placeModelTrees(); return; }
       const src=gltf.scene;
       src.traverse(o=>{ if(o.isMesh){ o.castShadow=true; o.receiveShadow=false; } });
       const box=new THREE.Box3().setFromObject(src);
@@ -929,7 +921,7 @@ function loadModelTrees(){
       wrap.userData={h:size.y};
       proto[kind].push(wrap);
       if(--left===0) placeModelTrees();
-    },()=>{ console.warn('дерево не декодировано:', name); if(--left===0) placeModelTrees(); });
+    });
   }
   function put(x,z,kind,targetH){
     const arr=proto[kind];
@@ -964,6 +956,7 @@ function loadModelTrees(){
     }
     inst.instanceColor && (inst.instanceColor.needsUpdate=true);
     G.scene.add(inst);
+    G.stats.decorBulbs+=n;
     const star=new THREE.Mesh(new THREE.OctahedronGeometry(0.34,0),
       new THREE.MeshBasicMaterial({color:0xffc400}));
     star.position.set(tx, maxY+0.34, tz); star.rotation.z=0.4;
@@ -1121,41 +1114,41 @@ function buildCity(){
         HAIR_MOCHA=0x4A3426, HAIR_WALNUT=0x7A5230, HAIR_CARAMEL=0x9C6A3E,
         HAIR_INK=0x26262E, HAIR_SAPPHIRE=0x2E3140;
   peopleSpecs.push(
-    {k:'lu', n:'Мина',  path:[[14.3,-130],[14.3,-65.5],[14.3,-36.5],[14.3,-100]], spd:1.0,
-     v:{h:1.66, sh:0.004, tints:[['HAIR',0x8A5A2E],['Tops_01_CLOTH',0x9E4A44],['Bottoms_01_CLOTH',0x4A4E5C],['EyeIris',0x6A4A2A]]},
+    {k:'davina', n:'Мина',  path:[[14.3,-130],[14.3,-65.5],[14.3,-36.5],[14.3,-100]], spd:1.0,
+     v:{h:1.66, sh:0.004, cap:0x8A3A2E, tints:[['HAIR',0x8A5A2E],['Tops_01_CLOTH',0x9E4A44],['Bottoms_01_CLOTH',0x4A4E5C],['EyeIris',0x6A4A2A]]},
      dlg:'Добро пожаловать в рождественскую Акихабару! Сегодня сочельник — весь город в огнях, и снег идёт.'},
-    {k:'ines', n:'Юки', path:[[-14.3,-136],[-14.3,-118],[-10,-122],[-14.3,-130]], spd:0.8,
-     v:{h:1.55, sh:-0.003, tints:[['HAIR',HAIR_SAPPHIRE],['Tops_01_CLOTH',0x6FAE94],['Bottoms_01_CLOTH',0x39415E],['Shoes_01_CLOTH',0xD8D4E6],['EyeIris',0x3A5A8A]]},
+    {k:'davina', n:'Юки', path:[[-14.3,-136],[-14.3,-118],[-10,-122],[-14.3,-130]], spd:0.8,
+     v:{h:1.55, sh:-0.003, cap:null, tints:[['HAIR',HAIR_SAPPHIRE],['Tops_01_CLOTH',0x6FAE94],['Bottoms_01_CLOTH',0x39415E],['Shoes_01_CLOTH',0xD8D4E6],['EyeIris',0x3A5A8A]]},
      dlg:'Радио Кайкан — десять этажей аниме, фигурок и ретро-игр. Смотри: вывески ведут прямо к входу.'},
-    {k:'bento', n:'Кайто', path:[[-14.3,-65],[-14.3,-37.5],[-60,-37.5],[-120,-37.5],[-60,-37],[-14.3,-37]], spd:1.2,
-     v:{h:1.74, male:1, tints:[['HAIR',HAIR_COAL],['Tops_01_CLOTH',0x2C3A55],['Bottoms_01_CLOTH',0x3A3A42],['Shoes_01_CLOTH',0xD8D0BC]]},
+    {k:'davina', n:'Кайто', path:[[-14.3,-65],[-14.3,-37.5],[-60,-37.5],[-120,-37.5],[-60,-37],[-14.3,-37]], spd:1.2,
+     v:{h:1.74, male:1, cap:0x23262E, tints:[['HAIR',HAIR_COAL],['Tops_01_CLOTH',0x2C3A55],['Bottoms_01_CLOTH',0x3A3A42],['Shoes_01_CLOTH',0xD8D0BC]]},
      dlg:'Виадук Собу-линии стоит тут с довоенных лет. Электрический город вырос из лавок под его арками.'},
-    {k:'ines', n:'Дзюн', path:[[14.3,30],[14.3,90],[14.3,150],[14.3,110],[14.3,60]], spd:1.05,
-     v:{h:1.63, sh:0.005, tints:[['HAIR',HAIR_BROWN],['Tops_01_CLOTH',0xC2933A],['Bottoms_01_CLOTH',0x565A44],['Shoes_01_CLOTH',0x8E8E98],['EyeIris',0x4A6A3A]]},
+    {k:'davina', n:'Дзюн', path:[[14.3,30],[14.3,90],[14.3,150],[14.3,110],[14.3,60]], spd:1.05,
+     v:{h:1.63, sh:0.005, cap:0x3A5A6E, tints:[['HAIR',HAIR_BROWN],['Tops_01_CLOTH',0xC2933A],['Bottoms_01_CLOTH',0x565A44],['Shoes_01_CLOTH',0x8E8E98],['EyeIris',0x4A6A3A]]},
      dlg:'На юг — переулки с автоматами и старые лавки компонентов. А за городом холмы и дорога на юго-запад.'},
-    {k:'multidao_01', n:'Рё', path:[[0,-146],[10,-146],[10,-124],[0,-124],[-10,-140]], spd:0.9,
-     v:{h:1.68, male:1, old:-0.14, tints:[['HAIR',HAIR_SILVER],['Tops_01_CLOTH',0x5E4A38],['Bottoms_01_CLOTH',0x494950]]},
+    {k:'davina', n:'Рё', path:[[0,-146],[10,-146],[10,-124],[0,-124],[-10,-140]], spd:0.9,
+     v:{h:1.68, male:1, old:-0.14, cap:null, tints:[['HAIR',HAIR_SILVER],['Tops_01_CLOTH',0x5E4A38],['Bottoms_01_CLOTH',0x494950]]},
      dlg:'Смотри — главная ёлка у станции. Говорят, в полночь с неё падает первый настоящий снег.'},
-    {k:'multidao_04', n:'Сора', path:[[-40,-36],[-80,-36],[-120,-36],[-80,-35],[-40,-35]], spd:1.0,
-     v:{h:1.69, male:1, tints:[['HAIR',HAIR_DARK],['Tops_01_CLOTH',0x6E6A4C],['Bottoms_01_CLOTH',0x54423A]]},
+    {k:'davina', n:'Сора', path:[[-40,-36],[-80,-36],[-120,-36],[-80,-35],[-40,-35]], spd:1.0,
+     v:{h:1.69, male:1, cap:0x2E2A26, tints:[['HAIR',HAIR_DARK],['Tops_01_CLOTH',0x6E6A4C],['Bottoms_01_CLOTH',0x54423A]]},
      dlg:'Ясукуни-дори — широкая поперечная. Слева офисы, справа живые кварталы.'},
-    {k:'lu', n:'Хана', path:[[14.3,185],[14.3,238],[14.3,195],[14.3,155]], spd:0.95,
-     v:{h:1.58, sh:-0.004, tints:[['HAIR',HAIR_BLOND],['Tops_01_CLOTH',0xB85446],['Bottoms_01_CLOTH',0x46536E],['Shoes_01_CLOTH',0xEFD8D0],['EyeIris',0x8A3A3A]]},
+    {k:'davina', n:'Хана', path:[[14.3,185],[14.3,238],[14.3,195],[14.3,155]], spd:0.95,
+     v:{h:1.58, sh:-0.004, cap:null, tints:[['HAIR',HAIR_BLOND],['Tops_01_CLOTH',0xB85446],['Bottoms_01_CLOTH',0x46536E],['Shoes_01_CLOTH',0xEFD8D0],['EyeIris',0x8A3A3A]]},
      dlg:null},
-    {k:'lu', n:'Ая', path:[[-14.3,90],[-14.3,140],[-14.3,100],[-14.3,60]], spd:1.0,
-     v:{h:1.56, sh:0.003, tints:[['HAIR',HAIR_INK],['Tops_01_CLOTH',0x93B384],['Bottoms_01_CLOTH',0x3E3E4A]]},
+    {k:'davina', n:'Ая', path:[[-14.3,90],[-14.3,140],[-14.3,100],[-14.3,60]], spd:1.0,
+     v:{h:1.56, sh:0.003, cap:0x5E3A4A, tints:[['HAIR',HAIR_INK],['Tops_01_CLOTH',0x93B384],['Bottoms_01_CLOTH',0x3E3E4A]]},
      dlg:null},
-    {k:'bento', n:'Гаку', path:[[40,-36],[80,-36],[120,-36],[80,-35],[40,-35]], spd:1.1,
-     v:{h:1.76, male:1, tints:[['HAIR',HAIR_MOCHA],['Tops_01_CLOTH',0x44444C],['Bottoms_01_CLOTH',0x30374E],['Shoes_01_CLOTH',0x8E8E98]]},
+    {k:'davina', n:'Гаку', path:[[40,-36],[80,-36],[120,-36],[80,-35],[40,-35]], spd:1.1,
+     v:{h:1.76, male:1, cap:0x30343A, tints:[['HAIR',HAIR_MOCHA],['Tops_01_CLOTH',0x44444C],['Bottoms_01_CLOTH',0x30374E],['Shoes_01_CLOTH',0x8E8E98]]},
      dlg:null},
-    {k:'ines', n:'Нори', path:[[-120,-36.3],[-170,-36.3],[-140,-36],[-100,-36]], spd:0.9,
-     v:{h:1.60, male:1, tints:[['HAIR',HAIR_RUST],['Tops_01_CLOTH',0x49694D],['Bottoms_01_CLOTH',0x4C4C54]]},
+    {k:'davina', n:'Нори', path:[[-120,-36.3],[-170,-36.3],[-140,-36],[-100,-36]], spd:0.9,
+     v:{h:1.60, male:1, cap:0x3A4A3E, tints:[['HAIR',HAIR_RUST],['Tops_01_CLOTH',0x49694D],['Bottoms_01_CLOTH',0x4C4C54]]},
      dlg:null},
-    {k:'multidao_01', n:'Цуба', path:[[14.3,238],[14.3,218],[14.3,232],[14.3,225]], spd:0.85,
-     v:{h:1.32, male:1, chibi:1.22, tints:[['HAIR',HAIR_WALNUT],['Tops_01_CLOTH',0xC87A3A],['Bottoms_01_CLOTH',0x3A4160]]},
+    {k:'davina', n:'Цуба', path:[[14.3,238],[14.3,218],[14.3,232],[14.3,225]], spd:0.85,
+     v:{h:1.32, male:1, chibi:1.22, cap:0xC87A3A, tints:[['HAIR',HAIR_WALNUT],['Tops_01_CLOTH',0xC87A3A],['Bottoms_01_CLOTH',0x3A4160]]},
      dlg:null},
-    {k:'multidao_04', n:'Мио', path:[[-10,-162],[0,-166],[10,-162],[0,-156]], spd:1.0,
-     v:{h:1.22, chibi:1.28, tints:[['HAIR',HAIR_CARAMEL],['Tops_01_CLOTH',0x9A8CC2],['Bottoms_01_CLOTH',0x5E4456],['EyeIris',0x7A4A8A]]},
+    {k:'davina', n:'Мио', path:[[-10,-162],[0,-166],[10,-162],[0,-156]], spd:1.0,
+     v:{h:1.22, chibi:1.28, cap:0x9A8CC2, tints:[['HAIR',HAIR_CARAMEL],['Tops_01_CLOTH',0x9A8CC2],['Bottoms_01_CLOTH',0x5E4456],['EyeIris',0x7A4A8A]]},
      dlg:null},
   );
 }
