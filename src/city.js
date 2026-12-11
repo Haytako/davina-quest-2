@@ -655,7 +655,17 @@ function makePerson(key, name, path, speed, dialog, v){
   // applyPersonaVariant — сутулость/чиби-голова входят в rest-кэш; физика
   // одежды (подол/шнурки) строится на геометрии этого инстанса.
   const proc=makeProcAnim(obj, (G.personaAnims&&G.personaAnims[key])||[]);
-  const w={ obj, proc, path, idx:1, speed:speed||1.1, wait:0, t:Math.random()*10, name, dialog,
+  // v43 M2: трость вертикально в МИРЕ в позе шага (ось кости кисти сама по
+  // себе не вертикальна — без этого трость торчала горизонтальной палкой)
+  const cane=obj.getObjectByName('NPC_Cane');
+  if(cane && cane.parent && cane.parent.isBone){
+    proc.update(1/60,{moving:true,run:false,onGround:true,vy:0});
+    obj.updateMatrixWorld(true);
+    const wq=new THREE.Quaternion(); cane.parent.getWorldQuaternion(wq);
+    cane.quaternion.copy(wq).invert();
+    proc.update(1/60,{moving:false,run:false,onGround:true,vy:0});
+  }
+  const w={ obj, proc, path, idx:Math.min(1,path.length-1), speed:speed||1.1, wait:0, t:Math.random()*10, name, dialog,
             moving:false };
   w.update=(dt)=>{
     w.t+=dt;
@@ -681,16 +691,28 @@ function makePerson(key, name, path, speed, dialog, v){
 }
 
 // ---------- диалог ----------
+// v43 M1.15: dialog может быть СТРОКОЙ (как раньше) или МАССИВОМ реплик —
+// E листает цепочку; после последней реплики вызывается questOnTalk(говорящий).
 function updateDialog(){
   const box=document.getElementById('dialog');
   const pressed=G.talkPressed; G.talkPressed=false;
   if(G.activeDialog){
-    if(pressed){ G.activeDialog=false; box.style.display='none'; }
+    if(pressed){
+      if(G.arrDlg){
+        const d=G.arrDlg.w.dialog;
+        if(G.arrDlg.i < d.length){
+          box.querySelector('.txt').textContent=d[G.arrDlg.i++];
+        } else {
+          G.activeDialog=false; G.arrDlg=null; box.style.display='none';
+          if(G.questOnTalk) G.questOnTalk(G.arrWho);
+        }
+      } else { G.activeDialog=false; box.style.display='none'; }
+    }
     return;
   }
   if(!pressed) return;
   const pz=G.player.pos;
-  let best=null, bd=3.2*3.2;
+  let best=null, bd=3.4*3.4;
   for(const t of TALKERS){
     const dx=t.obj.position.x-pz.x, dz=t.obj.position.z-pz.z;
     const d=dx*dx+dz*dz;
@@ -699,8 +721,16 @@ function updateDialog(){
   if(best){
     G.activeDialog=true;
     box.querySelector('.who').textContent=best.name;
-    box.querySelector('.txt').textContent=best.dialog;
-    box.style.display='block';
+    if(Array.isArray(best.dialog)){
+      G.arrDlg={w:best, i:1}; G.arrWho=best;
+      box.querySelector('.txt').textContent=best.dialog[0];
+      box.style.display='block';
+    } else {
+      G.arrDlg=null;
+      box.querySelector('.txt').textContent=best.dialog;
+      box.style.display='block';
+      if(G.questOnTalk) G.questOnTalk(best);
+    }
   }
 }
 
@@ -1153,6 +1183,162 @@ function buildCity(){
 
 // ---------- диалог: клавиша E обрабатывается в updateDialog ----------
 
+// ---------- v43 M1.15: ПРОЛОГ — «Лавка Маруямы», призрак, аркада, 35 искр ----------
+// По сценарию: сочельник, лавка под арками Собу-виадука, аркада «Davina's
+// Quest» (1988), призрак партнёра Маруямы — Свидетель. Механика: цепочка
+// целей (метка-искра → разговор E → аркада E) + коллекция «Искры Рождества».
+const SHOP_POS=[34,-181.2], CAB_POS=[34,-181.2], TREE_POS=[-38,-128], GHOST_POS=[32.6,-181.3];
+G.quest={stage:0, sparks:0, sparksTotal:0, init:false};
+
+function questToast(msg, ms){
+  let t=document.getElementById('qtoast');
+  if(!t){
+    t=document.createElement('div'); t.id='qtoast';
+    t.style.cssText='position:fixed;top:64px;left:50%;transform:translateX(-50%);background:rgba(18,12,20,0.85);color:#ffe9c4;font:700 15px/1.4 sans-serif;padding:10px 18px;border-radius:10px;border:1px solid rgba(255,214,150,0.35);z-index:31;opacity:0;transition:opacity .5s;pointer-events:none;text-align:center;max-width:82vw';
+    document.body.appendChild(t);
+  }
+  t.textContent=msg; t.style.opacity=1;
+  clearTimeout(t._h); t._h=setTimeout(()=>{ t.style.opacity=0; }, ms||4200);
+}
+function questHUD(){
+  let q=document.getElementById('questhud');
+  if(!q){
+    q=document.createElement('div'); q.id='questhud';
+    q.style.cssText='position:fixed;top:14px;right:14px;min-width:220px;max-width:300px;background:rgba(16,12,18,0.72);color:#f2e7d8;font:600 12.5px/1.5 sans-serif;padding:10px 12px;border-radius:10px;border:1px solid rgba(255,214,150,0.28);z-index:30;pointer-events:none';
+    q.innerHTML='<div style="color:#ffd98f;font-weight:800;letter-spacing:.4px">СОЧЕЛЬНИК · ПРОЛОГ</div>'
+      +'<div id="qobj" style="margin-top:4px"></div>'
+      +'<div id="qspk" style="margin-top:5px;color:#cfe3ff"></div>';
+    document.body.appendChild(q);
+  }
+  return q;
+}
+function setObj(txt){ const o=document.getElementById('qobj'); if(o) o.textContent=txt; }
+function updSpk(){ const s=document.getElementById('qspk'); if(s) s.textContent='✦ Искры Рождества: '+G.quest.sparks+' / '+G.quest.sparksTotal; }
+
+const SPARK_POS=[];
+for(let i=0;i<8;i++) SPARK_POS.push([(i%2? 3.2:-3.2), -64-i*8]);            // от вокзальных улиц к площади
+for(let i=0;i<12;i++){ const a=i/12*6.283; SPARK_POS.push([Math.sin(a)*28, -148+Math.cos(a)*15]); } // кольцо площади
+for(let i=0;i<6;i++) SPARK_POS.push([-50+i*20, -192]);                      // вдоль виадука
+SPARK_POS.push([-18,-118],[18,-118],[-30,-133],[30,-136],[-20,-141],[20,-152],[0,-162],[-30,-166],[30,-139]);
+function makeSpark(x,z,gold,big){
+  const m=new THREE.Mesh(new THREE.OctahedronGeometry(big?0.22:0.10),
+    new THREE.MeshLambertMaterial({color:gold?0xffd98f:0xfff2cf, emissive:gold?0xa87c26:0x7a6c40}));
+  m.position.set(x, 1.25, z);
+  m.userData={phase:Math.random()*6.283, baseY:1.25};
+  G.scene.add(m);
+  return m;
+}
+function makeCabinet(){
+  const grp=new THREE.Group();
+  const body=new THREE.Mesh(new THREE.BoxGeometry(0.62,1.55,0.68),
+    new THREE.MeshLambertMaterial({color:0x2a2f3a}));
+  body.position.y=0.775; body.castShadow=true; grp.add(body);
+  const screen=new THREE.Mesh(new THREE.PlaneGeometry(0.44,0.33),
+    new THREE.MeshBasicMaterial({color:0x9fd8ff}));
+  screen.position.set(0,1.12,0.35); grp.add(screen);
+  const deck=new THREE.Mesh(new THREE.BoxGeometry(0.5,0.1,0.3),
+    new THREE.MeshLambertMaterial({color:0x3a4050}));
+  deck.position.set(0,0.86,0.28); grp.add(deck);
+  grp.position.set(CAB_POS[0],0,CAB_POS[1]);
+  G.scene.add(grp);
+  // тёплая лампа над лавкой (матовый точечный источник — маяк в темноте арок)
+  const lamp=new THREE.PointLight(0xffd9a0, 0.95, 16, 1.6);
+  lamp.position.set(CAB_POS[0], 3.3, CAB_POS[1]);
+  G.scene.add(lamp);
+  const bulb=new THREE.Mesh(new THREE.SphereGeometry(0.09,10,8),
+    new THREE.MeshBasicMaterial({color:0xffe4b0}));
+  bulb.position.copy(lamp.position); G.scene.add(bulb);
+  const wire=new THREE.Mesh(new THREE.CylinderGeometry(0.008,0.008,1.1,4),
+    new THREE.MeshLambertMaterial({color:0x222222}));
+  wire.position.set(CAB_POS[0], 3.85, CAB_POS[1]); G.scene.add(wire);
+  // вывеска лавки
+  const cv=document.createElement('canvas'); cv.width=512; cv.height=96;
+  const g=cv.getContext('2d');
+  g.fillStyle='#1c1410'; g.fillRect(0,0,512,96);
+  g.strokeStyle='#caa96a'; g.lineWidth=6; g.strokeRect(6,6,500,84);
+  g.fillStyle='#ffd98f'; g.font='700 40px serif'; g.textAlign='center';
+  g.fillText('МАРУЯМА и КУРОГАНЭ',256,60);
+  const sign=new THREE.Mesh(new THREE.PlaneGeometry(3.4,0.64),
+    new THREE.MeshBasicMaterial({map:new THREE.CanvasTexture(cv)}));
+  sign.position.set(SHOP_POS[0],3.4,SHOP_POS[1]-0.55);
+  G.scene.add(sign);
+}
+function spawnGhost(){
+  const v={h:1.70, cap:null, tints:[['HAIR',0x9fb4cc],['Tops_01_CLOTH',0x4a5a78],
+    ['Bottoms_01_CLOTH',0x3a4258],['Shoes_01_CLOTH',0x6a7a94]]};
+  const w=makePerson('davina','Призрак Маруямы', [[GHOST_POS[0],GHOST_POS[1]]], 0.001, [
+    'Давина… вишь меня? Рада слышать твой голос. Я — Маруяма. Лавка моя — «Маруяма и Куроганэ», вот она, под арками.',
+    'Я при жизни загадал в сочельник одно: чтобы ретро-аркада дожила до своего игрока. Игра заждалась, дорогое.',
+    'В углу — «Davina\'s Quest», 1988 год. Ни одна душа в неё не сыграла. Экран зажигается без розетки — значит, ждёт.',
+    'Снег идёт — значит, я рядом. Сыграй и загадай своё. Город подождёт — он умеет ждать.'
+  ], v);
+  w.obj.traverse(o=>{ if(o.material){ const ms=Array.isArray(o.material)?o.material:[o.material];
+    ms.forEach(m=>{ m.transparent=true; m.opacity=0.55; }); } });
+  G.quest.ghost=w;
+}
+G.questOnTalk=(who)=>{
+  if(!who) return;
+  if(G.quest.stage===1 && who.name==='Призрак Маруямы'){
+    G.quest.stage=2;
+    setObj('Сыграйте на «Davina\'s Quest» (1988) — E у экрана аркады');
+    questToast('Призрак улыбнулся и растаял в снегу…');
+    if(G.quest.ghost){ G.quest.ghost.obj.visible=false; }
+  } else if(G.quest.stage===2 && who.isCab){
+    G.quest.stage=3;
+    questToast('ПРОЛОГ ЗАВЕРШЁН · «Песнь первая» ждёт своей ночи', 6500);
+    setObj('Побудьте на площади у главной ёлки — продолжение следует');
+    G.marker.position.set(TREE_POS[0],2.4,TREE_POS[1]+0.4);
+  }
+};
+function updateQuest(){
+  if(!G.quest.init) return;
+  const t=performance.now()/1000;
+  const pz=G.player.pos;
+  for(const s of G.sparks){
+    if(!s.visible) continue;
+    s.position.y=s.userData.baseY+Math.sin(t*2+s.userData.phase)*0.07;
+    s.rotation.y+=0.02;
+    const dx=s.position.x-pz.x, dz=s.position.z-pz.z;
+    if(dx*dx+dz*dz<1.35*1.35){
+      s.visible=false; G.quest.sparks++; updSpk();
+      questToast(G.quest.sparks===G.quest.sparksTotal
+        ? 'Все 35 искр Рождества собраны!'
+        : '✦ Искра Рождества '+G.quest.sparks+'/'+G.quest.sparksTotal, 1700);
+    }
+  }
+  if(G.marker.visible){
+    G.marker.position.y=G.marker.userData.baseY+Math.sin(t*1.6)*0.15;
+    G.marker.rotation.y+=0.02;
+  }
+  const q=G.quest;
+  if(q.stage===0){
+    const dx=SHOP_POS[0]-pz.x, dz=SHOP_POS[1]-pz.z;
+    setObj('Найдите лавку «Маруяма и Куроганэ» у стены станции, север площади — '+Math.round(Math.hypot(dx,dz))+' м');
+    if(dx*dx+dz*dz<36){
+      q.stage=1;
+      spawnGhost();
+      questToast('Снег закружился сильнее… у аркады кто-то стоит', 5000);
+      setObj('Поговорите с призраком у аркады (E)');
+    }
+  }
+}
+function initQuest(){
+  G.sparks=G.sparks||[];
+  questHUD();
+  makeCabinet();
+  for(const [x,z] of SPARK_POS) G.sparks.push(makeSpark(x,z,false));
+  G.quest.sparksTotal=G.sparks.length;
+  G.marker=makeSpark(SHOP_POS[0],SHOP_POS[1]+1,true,true);
+  TALKERS.push({obj:{position:new THREE.Vector3(CAB_POS[0],0.9,CAB_POS[1])},
+    name:'«Davina\'s Quest» (1988)', isCab:true, dialog:[
+    'Экран загорается без розетки. 8 бит, 3 жизни, один светящийся меч.',
+    'НАЖМИТЕ СТАРТ. Давина кладёт ладонь на тёплый джойстик — и лавка на миг полна звёзд.',
+    'HIGH SCORE: MARUYAMA — 198 812. «С новым годом, players. Игра дождалась своего человека».'
+  ]});
+  updSpk(); setObj('Ищите лавку под арками…');
+  G.quest.init=true;
+}
+
 // ---------- BOOT ----------
 (function boot(){
   initRenderer();
@@ -1164,6 +1350,7 @@ function buildCity(){
   initSnow();
   initPlayer();
   buildCity();
+  initQuest();
   loadPersonas(()=>{
     // люди добавляются после загрузки моделей
     peopleSpecs.forEach(s=>makePerson(s.k,s.n,s.path,s.spd,s.dlg,s.v));

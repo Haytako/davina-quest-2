@@ -30,7 +30,7 @@ DAVINA = f"{BASE}/assets_people/davina_v2_fixed.glb"
 
 # куда кладём сборку: снапшот версии, корень «гитхаб»-репо, локальная папка игры
 LOCS = [
-    "/home/z/my-project/download/void-rift/dist/davina-quest-2-v42",
+    "/home/z/my-project/download/void-rift/dist/davina-quest-2-v43",
     "/home/z/my-project/download/github-upload",
     "/home/z/my-project/download/void-rift/game",
 ]
@@ -86,7 +86,7 @@ def main():
 
     total = os.path.getsize(DAVINA) + sum(os.path.getsize(v) for k, v in ASSETS.items() if k != "davina")
     print(f"модели файлами: {total/1e6:.1f} MB (в HTML их больше нет)")
-    print("OK: v42 собрана — index.html + assets/ в 3 местах")
+    print("OK: v43 собрана — index.html + assets/ в 3 местах")
 
 if __name__ == "__main__":
     main()

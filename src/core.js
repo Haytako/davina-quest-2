@@ -574,6 +574,12 @@ function applyPersonaVariant(obj, v){
   obj.traverse(o=>{
     if(o.isBone && o.name){
       if(v.male && /J_Sec_[LR]_Bust/.test(o.name)) o.scale.setScalar(0.15);
+      // v43 M2: волосы «утоплены» под шапку (объём причёски пробивал купол):
+      // пряди прижаты к черепу ТОЛЬКО у носящих шапку — шапка сидит поверх
+      if(v.cap!=null && /J_Sec_Hair/.test(o.name)){
+        o.scale.multiplyScalar(0.80);
+        o.position.y -= 0.010;
+      }
       if((v.male||v.sh) && /J_Bip_[LR]_UpperArm$/.test(o.name) && o.parent){
         // сустав плеча наружу: направление кости плеча (мир → локаль родителя)
         o.getWorldPosition(_wp);
@@ -635,14 +641,22 @@ function applyPersonaVariant(obj, v){
     cap.position.set(0,0.09,0);                   // выше бровей: пивот кости — у основания черепа
     headBone.add(cap);
   }
-  // v37: трость старика — у левого бока, строго вертикально (корневой костной
-  // иерархии не трогаем: кисть в анимации ходит — cane при кисти заваливался)
+  // v37/v43: трость старика. v43 M2 — трость В КИСТИ (J_Bip_L_Hand): раньше
+  // висела офсетом у бедра и «уезжала» на чиби-масштабах, старик читался
+  // девочкой. Теперь движется с рукой на любой походке.
   if(v.old){
-    const cane=new THREE.Mesh(new THREE.CylinderGeometry(0.016,0.02,0.85,8),
+    const cane=new THREE.Mesh(new THREE.CylinderGeometry(0.016,0.02,0.72,8),
       new THREE.MeshLambertMaterial({color:0x4A3A2A}));
     cane.name='NPC_Cane'; cane.castShadow=true;
-    cane.position.set(-0.22,0.42,0.06);
-    obj.add(cane);
+    let handBone=null;
+    obj.traverse(o=>{ if(o.isBone && o.name==='J_Bip_L_Hand') handBone=o; });
+    if(handBone){
+      cane.position.set(0,-0.36,0.02);       // рукоять в кулаке, наконечник у земли
+      handBone.add(cane);
+    } else {
+      cane.position.set(-0.22,0.42,0.06);    // запасной вариант — у бедра
+      obj.add(cane);
+    }
   }
 }
 
@@ -652,6 +666,7 @@ function applyPersonaVariant(obj, v){
 function tick(dt){
   updatePlayer(dt);
   updateDialog();
+  if(typeof updateQuest==='function') updateQuest();
   updateSnow(dt);
   if(G.mixer) G.mixer.update(dt);
   for(const w of G.walkers) w.update(dt);
