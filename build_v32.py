@@ -1,0 +1,92 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""Сборка DAVINA QUEST 2 — РОЖДЕСТВЕНСКАЯ ИСТОРИЯ, M1.
+v42 — АРХИТЕКТУРА: ТЯЖЁЛЫЕ АССЕТЫ — ОТДЕЛЬНЫМИ ФАЙЛАМИ (просьба игрока:
+«модель получилась тяжёлой поэтому она осталась отдельно; зачем опять
+делать всё одним файлом — это только лагов добавляет»):
+  - НИКАКИХ base64 в HTML: модель Давины и все деревья лежат файлами в
+    assets/ рядом с index.html; игра грузит их по HTTP (dpLoadGLB в core.js).
+  - HTML = только код (three + GLTFLoader + модули), ~3 MB вместо 13.7 MB:
+    браузер не держит в памяти гигантскую строку и не декодирует её atob-ом.
+  - Модель davina_v2.glb — ИСПРАВЛЕННАЯ (веса сшиты прямо в файле скриптом
+    bake_model_v42.py, маркер asset.extras.dpBake=42; рантайм-фиксы весов
+    в davina_proc.js пропускаются). Тот же файл лежит в репо — «модель на
+    гитхабе» исправлена сама по себе.
+  - Будущие разные NPC: положить GLB в assets/ + добавить строку в
+    DQ_ASSETS (сборка) и PERSONA_KEYS (core.js) — код сам подхватит.
+  - Запуск: через launcher.py / start.bat (локальный HTTP-сервер);
+    открытие index.html двойным кликом (file://) больше не работает —
+    браузер блокирует подгрузку файлов с file://.
+
+История: v33 модель из Blender; v34 оси рук; v35 веса одежды; v36 правила v2,
+NPC-варианты; v37 разные люди; v38 proc-фабрика; v39 физика (снята); v40
+«одежда едина» + ленты на свою ногу; v41 сшивка швов dpSewSeams + мягкий
+градиент подола; v41 — всё это теперь ЗАПЕЧЕНО в GLB (v42)."""
+import hashlib, json, os, shutil, sys
+
+BASE = "/home/z/my-project/scripts/v32"
+TREES = f"{BASE}/assets_trees"
+DAVINA = f"{BASE}/assets_people/davina_v2_fixed.glb"
+
+# куда кладём сборку: снапшот версии, корень «гитхаб»-репо, локальная папка игры
+LOCS = [
+    "/home/z/my-project/download/void-rift/dist/davina-quest-2-v42",
+    "/home/z/my-project/download/github-upload",
+    "/home/z/my-project/download/void-rift/game",
+]
+
+# манифест ассетов: имя -> файл-источник; в HTML попадает как assets/...
+ASSETS = {
+    "davina": DAVINA,  # игрок + NPC (клоны), веса сшиты в файле
+}
+for _t in ("PineTree_Snow_1", "PineTree_Snow_2", "PineTree_Snow_3",
+           "CommonTree_Snow_1", "BirchTree_Snow_1",
+           "PineTree_1", "PineTree_2", "PineTree_3",
+           "country_1", "country_2", "country_3", "country_4"):
+    ASSETS[_t] = f"{TREES}/{_t}.glb"
+
+def asset_rel(name):
+    # davina лежит в корне assets/ (на неё ссылается «гитхаб»), деревья — в nature/
+    return "assets/davina_v2.glb" if name == "davina" else f"assets/nature/{name}.glb"
+
+def read(p):
+    with open(p, "r", encoding="utf-8") as f: return f.read()
+
+def md5(p):
+    with open(p, "rb") as f: return hashlib.md5(f.read()).hexdigest()
+
+def main():
+    tpl = read(f"{BASE}/akihabara_source.html")
+    manifest = {k: asset_rel(k) for k in ASSETS}
+
+    out = (tpl
+        .replace("/*__THREE_MIN__*/", read(f"{BASE}/three.min.js"))
+        .replace("/*__GLTF_LOADER__*/", read(f"{BASE}/GLTFLoader.js"))
+        .replace("/*__DAVINA_PROC__*/", read(f"{BASE}/davina_proc.js"))
+        .replace("/*__ASSETS__*/", "const DQ_ASSETS=" + json.dumps(manifest, indent=1) + ";")
+        .replace("/*__CORE__*/", read(f"{BASE}/core.js"))
+        .replace("/*__CITY__*/", read(f"{BASE}/city.js")))
+
+    for ph in ("__THREE_MIN__", "__GLTF_LOADER__", "__DAVINA_PROC__", "__ASSETS__", "__CORE__", "__CITY__"):
+        if ph in out:
+            print(f"FAIL: placeholder {ph} не заменён"); sys.exit(1)
+    if "ASSET_B64" in out or "base64," in out.split("</script>")[0]:
+        print("ВНИМАНИЕ: в HTML остался base64-ассет")
+
+    html_md5 = hashlib.md5(out.encode("utf-8")).hexdigest()
+    for loc in LOCS:
+        os.makedirs(loc, exist_ok=True)
+        with open(f"{loc}/index.html", "w", encoding="utf-8") as f: f.write(out)
+        for name, src in ASSETS.items():
+            dst = os.path.join(loc, asset_rel(name))
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            shutil.copyfile(src, dst)
+        print(f"{loc}: index.html {len(out)/1e6:.2f} MB (md5 {html_md5[:10]}), "
+              f"ассетов {len(ASSETS)}, davina md5 {md5(os.path.join(loc,'assets/davina_v2.glb'))[:10]}")
+
+    total = os.path.getsize(DAVINA) + sum(os.path.getsize(v) for k, v in ASSETS.items() if k != "davina")
+    print(f"модели файлами: {total/1e6:.1f} MB (в HTML их больше нет)")
+    print("OK: v42 собрана — index.html + assets/ в 3 местах")
+
+if __name__ == "__main__":
+    main()
