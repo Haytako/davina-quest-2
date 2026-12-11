@@ -4399,7 +4399,7 @@ function dpFixClothWeights(root){
     // в файле держатся 46% на ЛЕВОЙ и 46% на ПРАВОЙ голени ОДНОВРЕМЕННО — при
     // шаге такие ленты разрывало («белые ленты между ног» на скриншотах), а пин
     // к груди замораживал их в воздухе. Теперь кончики перекрашиваются на
-    // пружинные цепочки в dpSetupCloth (качаются, как в VRoid Studio).
+    // жёсткая перекраска на свою ногу в dpFixStraps (v40).
     // пояс штанов: корпус — подол худи и пояс ходят вместе, щели между ними нет
     { mats:['Bottoms_01_CLOTH'], yMin:0.70, yMax:0.85,
       drop:/UpperLeg|LowerLeg/, fbSide:'Hips' },
@@ -4563,197 +4563,48 @@ function dpTwistAxis(node, tipName){
   return best;
 }
 
-// ================= v39: ФИЗИКА ОДЕЖДЫ (VRM SpringBone-подход) =================
-// 1) Подол худи: 8 виртуальных костей-«компасов» на Spine; вершинам полосы
-//    подола (Y<0.77; рукава в T-позе живут выше) назначается вес 1 на
-//    ближайшую кость. Кости интегрируются verlet'ом (инерция + гравитация +
-//    демпфирование), сферы-коллайдеры (бёдра/голени/таз/живот) не дают подолу
-//    провалиться внутрь тела. В rest цепи стоят в бинд-позе — силуэт в покое
-//    не меняется, при шаге подол приподнимается и качается вслед за телом.
-// 2) Шнурки худи (Onepiece_01/02): в файле их кончики весятся 46% на ЛЕВОЙ и
-//    46% на ПРАВОЙ голени одновременно — при шаге ленты разрывало («белые
-//    ленты между ног» на скриншотах). Всё ниже бантов (Y<0.69) перекрашивается
-//    на 3-сегментные пружинные цепочки, подвешенные к груди (сторона по X) —
-//    шнурки качаются как в VRoid Studio. Банты (Y>=0.69, кости Bust) не трогаем.
-// Геометрия клонируется НА ИНСТАНС (у каждого NPC своя), кости добавляются в
-// скелет конкретного меша с посчитанными инверсами. Индексы новых костей во
-// всех затронутых мешах инстанса совпадают.
-const _dpC1=new THREE.Vector3(), _dpC2=new THREE.Vector3(), _dpC3=new THREE.Vector3(),
-      _dpC4=new THREE.Vector3(), _dpC5=new THREE.Vector3();
-const _dpCq1=new THREE.Quaternion(), _dpCq2=new THREE.Quaternion();
-const _dpCDown=new THREE.Vector3(0,-1,0);
-
-function dpClothChain(parentBone, originLocal, segLen, segCount){
-  // цепь костей: каждая смотрит локальным -Y на кончик (0,-segLen,0)
-  const segs=[];
-  let parent=parentBone;
-  for(let i=0;i<segCount;i++){
-    const vb=new THREE.Bone();
-    vb.name='DP_Str_'+(dpClothChain._id=(dpClothChain._id||0)+1);
-    vb.position.copy(i===0?originLocal:new THREE.Vector3(0,-segLen,0));
-    parent.add(vb);
-    segs.push({vb, restLocal:vb.position.clone().add(new THREE.Vector3(0,-segLen,0)),
-               len:segLen});
-    parent=vb;
-  }
-  return segs;
-}
-
-function dpSetupCloth(S, root){
-  if(S.cloth || window.__NO_SETUP) return;    // __NO_SETUP: бисекция краша
-  const scale=(root.scale&&root.scale.x)||1;
-  root.updateMatrixWorld(true);
-  let tops=null; const strings=[];
+// ================= v40: ЛЕНТЫ-УКРАШЕНИЯ ДЕРЖАТСЯ ЗА СВОЮ НОГУ =================
+// ПРИНЦИП (от игрока, 2026-12-11): одежда ЕДИНАЯ деталь — не дробить её на
+// части и не делать «юбку» из подола. Эксперимент v39 (пружинные цепи на
+// подоле и шнурках) снят: в игре он давал растяжения полигонов на десятки
+// метров и болтающиеся между ног ленты. Физика одежды больше не трогается;
+// подол худи ведёт себя как цельная одежда (правила весов v35/v38).
+// Осталась только ЛЕНТА-УКРАШЕНИЕ (Onepiece_01/02 — по разбору это ремешки на
+// задней стороне голеней: 138/144 вершин в полосе Y 0.0-0.2, X ±0.09, Z сзади;
+// узелок на груди Y>0.69 весится на Bust — не трогаем). В файле ремешок
+// весится 46% на ЛЕВОЙ и 46% на ПРАВОЙ голени сразу — при шаге разрывался
+// («болтается между ног»). Перекрашиваем вершины на СВОЮ сторону (знак X
+// против стороны кости), по высоте: <0.45 голень, 0.45-0.69 бедро. Жёстко,
+// без физики — ремешок сидит на коже ноги.
+function dpFixStraps(root){
   root.traverse(o=>{
-    if(!o.isSkinnedMesh || !o.geometry || !o.skeleton) return;
+    if(!o.isSkinnedMesh || !o.geometry || o.geometry._dpStrapSide) return;
     const ms=Array.isArray(o.material)?o.material:[o.material];
     const nm=ms.map(m=>m.name||'').join(',');
-    if(nm.indexOf('Tops_01_CLOTH')>=0) tops=o;
-    else if(nm.indexOf('Onepiece_00_CLOTH_01')>=0 ||
-            nm.indexOf('Onepiece_00_CLOTH_02')>=0) strings.push(o);
+    const mo=nm.match(/Onepiece_00_CLOTH_0[12]/);
+    if(!mo || !o.skeleton) return;
+    const bn=o.skeleton.bones;
+    const iL=bn.findIndex(b=>b.name==='J_Bip_L_LowerLeg'),
+          iR=bn.findIndex(b=>b.name==='J_Bip_R_LowerLeg'),
+          uL=bn.findIndex(b=>b.name==='J_Bip_L_UpperLeg'),
+          uR=bn.findIndex(b=>b.name==='J_Bip_R_UpperLeg');
+    if(iL<0||iR<0||uL<0||uR<0) return;
+    root.updateMatrixWorld(true);
+    // какая мировая сторона левая — по rest-позиции голеней (не по конвенции)
+    const wx=n=>new THREE.Vector3().setFromMatrixPosition(bn[n].matrixWorld).x;
+    const lPlus = wx(iL)>wx(iR);
+    const g=o.geometry; g._dpStrapSide=true;    // идемпотентность на геометрии
+    const p=g.attributes.position, si=g.attributes.skinIndex, sw=g.attributes.skinWeight;
+    let n=0;
+    for(let i=0;i<p.count;i++){
+      const y=p.getY(i); if(y>=0.69) continue;   // узелок на груди остаётся на Bust
+      const L=(p.getX(i)>0)===lPlus;
+      const idx = y<0.45 ? (L?iL:iR) : (L?uL:uR);
+      si.setXYZW(i,idx,0,0,0); sw.setXYZW(i,1,0,0,0); n++;
+    }
+    si.needsUpdate=true; sw.needsUpdate=true;
+    console.log('dpStraps: перекрашено на свою ногу, вершин', n, mo[0]);
   });
-  const spine=S.bones['J_Bip_C_Spine']||S.bones['J_Bip_C_Hips'];
-  const chest=S.bones['J_Bip_C_UpperChest']||spine;
-  if(!tops || !spine || !strings.length) return;
-  const NDIR=8, HEM_LEN=0.20, STR_LEN=0.27, STR_N=3;
-  // --- подол: 8 костей-компасов на Spine (rest = бинд-поза) ---
-  const hemVbs=[];
-  const spPos=new THREE.Vector3().setFromMatrixPosition(spine.matrixWorld);
-  const spInv=new THREE.Matrix4().copy(spine.matrixWorld).invert();
-  for(let i=0;i<NDIR;i++){
-    const th=i/NDIR*Math.PI*2;
-    const vb=new THREE.Bone(); vb.name='DP_Hem_'+i;
-    vb.position.set(spPos.x+Math.sin(th)*0.09, spPos.y-0.02, spPos.z+Math.cos(th)*0.09)
-       .applyMatrix4(spInv);
-    spine.add(vb); hemVbs.push(vb);
-  }
-  // --- шнурки: 2 цепи × 3 сегмента, подвес на груди (банты на Bust не трогаем)
-  const chPos=new THREE.Vector3().setFromMatrixPosition(chest.matrixWorld);
-  const chInv=new THREE.Matrix4().copy(chest.matrixWorld).invert();
-  // какая мировая сторона — левая: по rest-позиции голеней (не по конвенции)
-  const lb=S.bones['J_Bip_L_LowerLeg'], rb=S.bones['J_Bip_R_LowerLeg'];
-  const lIsPlus = (lb && rb) ?
-    (new THREE.Vector3().setFromMatrixPosition(lb.matrixWorld)).x >
-    (new THREE.Vector3().setFromMatrixPosition(rb.matrixWorld)).x : true;
-  const strChains={};
-  const strVbs=[];
-  for(const sd of ['L','R']){
-    const segs=dpClothChain(chest,
-      new THREE.Vector3(chPos.x+(sd==='L'?-0.055:0.055), chPos.y+0.09, chPos.z+0.10)
-        .applyMatrix4(chInv), STR_LEN, STR_N);
-    strChains[sd]=segs;
-    for(const s of segs) strVbs.push(s.vb);
-  }
-  root.updateMatrixWorld(true);
-  // --- скелеты: дописать новые кости (порядок одинаков => индексы совпадают)
-  const newBones=hemVbs.concat(strVbs);
-  const newInv=newBones.map(vb=>new THREE.Matrix4().copy(vb.matrixWorld).invert());
-  for(const me of [tops].concat(strings)){
-    const sk=me.skeleton;
-    me.skeleton=new THREE.Skeleton(sk.bones.concat(newBones), sk.boneInverses.concat(newInv));
-    me.bind(me.skeleton, me.bindMatrix);
-  }
-  const HEM_BASE=tops.skeleton.bones.length-newBones.length;
-  const STR_BASE=HEM_BASE+NDIR;
-  // --- перекраска подола ---
-  tops.geometry=tops.geometry.clone();
-  {
-    const p=tops.geometry.attributes.position,
-          si=tops.geometry.attributes.skinIndex, sw=tops.geometry.attributes.skinWeight;
-    let n=0;
-    for(let i=0;i<p.count;i++){
-      if(p.getY(i)>=0.77) continue;               // рукава в T-позе выше этой полосы
-      const th=Math.atan2(p.getX(i), p.getZ(i));  // компас в bind (перёд = +Z)
-      let k=Math.round(th/(Math.PI*2)*NDIR); if(k<0)k+=NDIR;
-      si.setXYZW(i, HEM_BASE+k, 0,0,0); sw.setXYZW(i, 1,0,0,0); n++;
-    }
-    si.needsUpdate=true; sw.needsUpdate=true;
-    console.log('dpCloth: подол -> цепей, вершин', n);
-  }
-  // --- перекраска шнурков (низ на цепи, банты остаются на Bust) ---
-  for(const me of strings){
-    me.geometry=me.geometry.clone();
-    const p=me.geometry.attributes.position,
-          si=me.geometry.attributes.skinIndex, sw=me.geometry.attributes.skinWeight;
-    let n=0;
-    for(let i=0;i<p.count;i++){
-      const y=p.getY(i); if(y>=0.69) continue;
-      const sd=((p.getX(i)>0)===lIsPlus)?'L':'R';
-      const y3=(y>=0.42)?0:(y>=0.25?1:2);         // сегмент цепи по высоте
-      si.setXYZW(i, STR_BASE+(sd==='L'?0:STR_N)+y3, 0,0,0);
-      sw.setXYZW(i, 1,0,0,0); n++;
-    }
-    si.needsUpdate=true; sw.needsUpdate=true;
-    console.log('dpCloth: шнурки -> цепей, вершин', n);
-  }
-  // --- коллайдеры (сферы): ноги, таз, живот ---
-  S.colliders=[];
-  for(const cn of [['J_Bip_L_UpperLeg',0.075],['J_Bip_R_UpperLeg',0.075],
-                   ['J_Bip_L_LowerLeg',0.058],['J_Bip_R_LowerLeg',0.058],
-                   ['J_Bip_C_Hips',0.145],['J_Bip_C_Spine',0.135]]){
-    const b=S.bones[cn[0]]; if(!b) continue;
-    S.colliders.push({b, r:cn[1]*scale, wp:new THREE.Vector3()});
-  }
-  // --- состояние verlet (мировые точки кончиков) ---
-  S.cloth=[];
-  const reg=(segs, maxAng)=>{
-    for(const s of segs){
-      const rest=s.restLocal.clone().applyMatrix4(s.vb.parent.matrixWorld);
-      s.cur=rest.clone(); s.prev=rest.clone();
-      s.len=s.len*scale; s.maxAng=maxAng;
-      S.cloth.push(s);
-    }
-  };
-  reg(hemVbs.map(vb=>({vb, restLocal:vb.position.clone().add(new THREE.Vector3(0,-HEM_LEN,0)),
-                       len:HEM_LEN})), 0.55);
-  reg(strChains.L, 0.85); reg(strChains.R, 0.85);
-  S.clothScale=scale;
-  console.log('dpCloth: сегментов', S.cloth.length, 'scale', scale.toFixed(2));
-}
-
-// один шаг физики: verlet + коллайдеры + связь с костью + запись ротации
-function dpClothStep(S, dt){
-  const ch=S.cloth;
-  if(!ch || !ch.length || window.__NO_CLOTH) return;   // __NO_CLOTH: бисекция краша
-  const scale=S.clothScale||1;
-  S.root.updateMatrixWorld(true);
-  for(const c of S.colliders) c.wp.setFromMatrixPosition(c.b.matrixWorld);
-  const dt2=dt*dt, grav=6.0*scale, stiff=1-Math.exp(-7.0*dt),
-        drag=0.90, wind=Math.sin(S.t*1.3)*0.0022*scale;
-  for(const seg of ch){
-    const parM=seg.vb.parent.matrixWorld;
-    const origin=_dpC1.copy(seg.vb.position).applyMatrix4(parM);
-    const rest=_dpC2.copy(seg.restLocal).applyMatrix4(parM);
-    // verlet: инерция + гравитация + лёгкий «ветер» + возврат к rest
-    _dpC3.copy(seg.cur).sub(seg.prev).multiplyScalar(drag);
-    seg.prev.copy(seg.cur);
-    seg.cur.add(_dpC3);
-    seg.cur.y-=grav*dt2; seg.cur.x+=wind;
-    seg.cur.lerp(rest, stiff);
-    // коллайдеры: не проваливаться внутрь тела/ног
-    for(const c of S.colliders){
-      _dpC4.copy(seg.cur).sub(c.wp);
-      const L=_dpC4.length();
-      if(L<c.r && L>1e-6) seg.cur.copy(c.wp).addScaledVector(_dpC4, c.r/L);
-    }
-    // жёсткая связь длины с точкой подвеса
-    _dpC4.copy(seg.cur).sub(origin);
-    const L2=_dpC4.length()||1e-6;
-    seg.cur.copy(origin).addScaledVector(_dpC4, seg.len/L2);
-    // кость: локальный -Y смотрит на кончик (в системе родителя), с зажимом
-    _dpC4.copy(seg.cur).sub(origin).normalize();
-    _dpCq1.setFromRotationMatrix(parM).invert();
-    _dpC4.applyQuaternion(_dpCq1);
-    if(_dpCDown.dot(_dpC4) < Math.cos(seg.maxAng)-1e-6){
-      _dpC5.crossVectors(_dpCDown, _dpC4);
-      if(_dpC5.lengthSq()>1e-8){
-        _dpCq2.setFromAxisAngle(_dpC5.normalize(), seg.maxAng);
-        _dpC4.copy(_dpCDown).applyQuaternion(_dpCq2);
-      } else _dpC4.copy(_dpCDown);
-    }
-    seg.vb.quaternion.setFromUnitVectors(_dpCDown, _dpC4);
-    seg.vb.updateMatrixWorld(true);   // следующему сегменту цепи нужна свежая матрица
-  }
 }
 
 // ---------- v39: ФАБРИКА ПРОЦЕДУРНОЙ АНИМАЦИИ ----------
@@ -4825,6 +4676,7 @@ function makeProcAnim(root, anims){
   }
   for(const b of B._list){ b.quaternion.copy(DP.rest[b.name].q); }
   root.updateMatrixWorld(true);
+  dpFixStraps(root);   // v40: ленты держатся за свою ногу
 
   // 3) калибровка осей по мировым направлениям
   const rq=new THREE.Quaternion(); root.getWorldQuaternion(rq);
@@ -5033,7 +4885,6 @@ function makeProcAnim(root, anims){
   });
   DP.on=true;
   DP.t=0; DP.phase=0;
-  dpSetupCloth(DP, root);   // v39: физика одежды (подол + шнурки) на инстансе
 
   // ---------- кадр позы: метод инстанса ----------
   // st: moving, run, onGround, vy, spd (темп шага под скорость NPC)
@@ -5187,7 +5038,6 @@ function makeProcAnim(root, anims){
       n=dpSet(nm); if(n) dpMul(n,e.axC.ax,e.axC.s*e.ang*(1.0-i*0.3));
     }
   }
-  dpClothStep(DP, dt);      // v39: физика одежды после записи всех костей
   };
   return DP;
 }
@@ -5858,7 +5708,7 @@ function makePerson(key, name, path, speed, dialog, v){
   // applyPersonaVariant — сутулость/чиби-голова входят в rest-кэш; физика
   // одежды (подол/шнурки) строится на геометрии этого инстанса.
   const proc=makeProcAnim(obj, (G.personaAnims&&G.personaAnims[key])||[]);
-  const w={ obj, path, idx:1, speed:speed||1.1, wait:0, t:Math.random()*10, name, dialog,
+  const w={ obj, proc, path, idx:1, speed:speed||1.1, wait:0, t:Math.random()*10, name, dialog,
             moving:false };
   w.update=(dt)=>{
     w.t+=dt;
