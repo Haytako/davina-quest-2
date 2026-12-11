@@ -59,7 +59,7 @@ function terrainH(x,z){
 // ---------- рендер ----------
 function initRenderer(){
   const canvas = document.getElementById('game-canvas');
-  const r = new THREE.WebGLRenderer({canvas, antialias:true, powerPreference:'high-performance', preserveDrawingBuffer:true}); // v39: буфер сохраняется — скриншоты пользователя и headless-проверки работают
+  const r = new THREE.WebGLRenderer({canvas, antialias:true, powerPreference:'high-performance'});
   r.setSize(innerWidth, innerHeight);
   r.setPixelRatio(Math.min(devicePixelRatio,2));
   r.outputEncoding = THREE.sRGBEncoding;
@@ -245,34 +245,34 @@ function roadTexture(){
   return t;
 }
 
+// ---------- v42: загрузка GLB-ассетов ФАЙЛАМИ из assets/ (не base64) ----------
+// Тяжёлые модели — отдельные файлы рядом с index.html (браузер кеширует их,
+// исходник игры не раздувается на десятки мегабайт). window.DQ_ASSETS задаёт
+// манифест: { имя: 'assets/xxx.glb' } — в игре, или 'data:...;base64,...' —
+// в тестовом стенде. Новая модель будущего NPC = файл в assets/ + строка тут.
+function dpLoadGLB(name, ok, fail){
+  const src = (typeof DQ_ASSETS!=='undefined') && DQ_ASSETS[name];
+  if(!src){ if(fail) fail(new Error('DQ_ASSETS: нет ассета "'+name+'"')); return; }
+  const loader=new THREE.GLTFLoader();
+  if(src.slice(0,5)==='data:'){            // стенд: инлайн без сети
+    const bin=atob(src.split('base64,')[1]);
+    const buf=new Uint8Array(bin.length);
+    for(let i=0;i<bin.length;i++) buf[i]=bin.charCodeAt(i);
+    loader.parse(buf.buffer,'',ok,fail);
+  } else {                                  // игра: обычный файл по HTTP
+    loader.load(src, ok, undefined, fail);
+  }
+}
+
 // ---------- деревья за городом: модели Quaternius, слитые в одномеши ----------
 // country_1..4.glb — одиночный меш с вершинными цветами (merge_country_trees.py):
 // 4 InstancedMesh вместо прежних «стволов-столбов с шарами-кронами»
 const COUNTRY_TREE_FILES=['country_1','country_2','country_3','country_4'];
 const COUNTRY_TREE_COUNT=[75,60,55,40];  // всего ~230
-// ---------- универсальная загрузка GLB (v39) ----------
-// Два режима:
-//   ASSET_B64  — самодостаточный билд dist/ (модели зашиты base64, работает
-//                офлайн с file://);
-//   ASSET_URLS — Pages-режим корневого index.html: модели грузятся прямо из
-//                репозитория (assets/davina_v2.glb, src/assets_trees/*.glb).
-//                Файлы на GitHub сверены побайтово с локальными по git blob SHA.
-function dqLoadGLB(key, done){
-  const loader=new THREE.GLTFLoader();
-  const fail=(err)=>{ console.warn('GLB не загружен:',key,err); done(null); };
-  if(typeof ASSET_B64!=='undefined' && ASSET_B64[key]){
-    const bin=atob(ASSET_B64[key].split('base64,').pop());
-    const buf=new Uint8Array(bin.length);
-    for(let i=0;i<bin.length;i++) buf[i]=bin.charCodeAt(i);
-    loader.parse(buf.buffer,'',done,fail);
-  } else if(typeof ASSET_URLS!=='undefined' && ASSET_URLS[key]){
-    loader.load(ASSET_URLS[key],done,undefined,fail);
-  } else fail('нет ни ASSET_B64, ни ASSET_URLS');
-}
 function initTrees(){
   let left=COUNTRY_TREE_FILES.length;
   COUNTRY_TREE_FILES.forEach((name,vi)=>{
-    dqLoadGLB(name, gltf=>{
+    dpLoadGLB(name, gltf=>{
       let geo=null, mat=null;
       gltf.scene.traverse(o=>{ if(o.isMesh && !geo){ geo=o.geometry; mat=o.material; } });
       if(!geo) return;
@@ -306,7 +306,7 @@ function initTrees(){
       G.stats.trees=(G.stats.trees||0)+placed;
       G.stats.countryModels=(G.stats.countryModels||0)+1;
       if(--left===0) window.CITY_STATS=G.stats;
-    });
+    },()=>{ console.warn('загородное дерево не декодировано:', name); if(--left===0) window.CITY_STATS=G.stats; });
   });
 }
 
@@ -514,15 +514,19 @@ function cloneSkinned(src){
 }
 
 // ---------- загрузка GLB-персонажей ----------
+// v42: модели — ФАЙЛЫ из assets/ (манифест DQ_ASSETS, грузит dpLoadGLB).
+// Пока персонаж один — Давина (NPC, v35+, её перекрашенные клоны); когда
+// появятся отдельные модели NPC — просто добавить файл в assets/ и строку
+// в DQ_ASSETS, этот цикл подхватит их сам.
 function loadPersonas(done){
-  const names=Object.keys((typeof ASSET_B64!=='undefined')?ASSET_B64:
-                          (typeof ASSET_URLS!=='undefined')?ASSET_URLS:{});
-  if(!names.length){ console.warn('нет источников моделей'); done&&done(); return; }
+  const PERSONA_KEYS=['davina'];   // будущие разные NPC: 'npc_misha':'assets/npc_misha.glb' и т.д.
+  const names=PERSONA_KEYS.filter(k=>DQ_ASSETS[k]);
   let left=names.length;
   G.personas={}; G.personaAnims={};
   names.forEach(key=>{
-    dqLoadGLB(key, gltf=>{
-      if(!gltf){ if(--left===0){ buildDavina(); done&&done(); } return; }
+    dpLoadGLB(key, gltf=>{
+      // v42: маркер запечённых весов (dpBake) — davina_proc пропустит рантайм-фиксы
+      if(gltf.asset && gltf.asset.extras && gltf.asset.extras.dpBake) window.DPBAKED=true;
       const root=gltf.scene;
       const box=new THREE.Box3().setFromObject(root);
       const h=Math.max(0.001, box.max.y-box.min.y);
@@ -531,11 +535,18 @@ function loadPersonas(done){
       G.personas[key]=root;
       G.personaAnims[key]=gltf.animations||[];
       if(--left===0){
-        // v35/v39: NPC-персонажи — варианты модели Давины (аниме-стиль как у
-        // игрока); все пресеты людей в city.js теперь k:'davina', алиасы старых
-        // GLB (lu/bento/ines/multidao) больше не нужны.
+        // v35/v39: NPC — варианты модели Давины; все пресеты людей в city.js
+        // имеют k:'davina', алиасы старых GLB (lu/bento/ines/multidao) убраны.
         buildDavina(); done&&done();
       }
+    }, err=>{
+      console.warn('persona fail', key, err);
+      const d=document.createElement('div');
+      d.style.cssText='position:fixed;inset:0;background:#12090c;color:#e8d7dc;display:flex;align-items:center;justify-content:center;font:16px/1.6 monospace;text-align:center;z-index:9999;white-space:pre-wrap;padding:24px';
+      d.textContent='Не найден файл модели: '+((typeof DQ_ASSETS!=='undefined'&&DQ_ASSETS[key])||key)+
+        '\n\nЗапускайте игру через start.bat / launcher.py (локальный сервер),\nпапка assets/ должна лежать рядом с index.html.';
+      document.body.appendChild(d);
+      if(--left===0){ buildDavina(); done&&done(); }
     });
   });
 }

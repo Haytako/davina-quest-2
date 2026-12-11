@@ -642,37 +642,37 @@ const peopleSpecs=[];   // заполняется в buildCity(), применя
 function makePerson(key, name, path, speed, dialog, v){
   const model=G.personas[key];
   if(!model) return null;
-  const obj=cloneSkinned(model);   // клоны со СВОИМИ костями + своя анимация
+  const obj=cloneSkinned(model);   // клоны со СВОИМИ костями
   applyPersonaVariant(obj, v);     // v35: перекраска + рост + без ушек/хвоста
   obj.traverse(o=>{ if(o.isMesh){o.castShadow=true;o.receiveShadow=true;} });
   obj.position.set(path[0][0], 0, path[0][1]);
   if(path.length>1) obj.rotation.y=Math.atan2(path[1][0]-path[0][0], path[1][1]-path[0][1]);
   G.scene.add(obj);
-  // v39: процедурная анимация вместо mixer-клипа 'andar'. Причина замера по
-  // GLB: клип махал стопой на 85° и бедром на 45° — на хрупкой пользовательской
-  // раскраске весов это рвало обувь и штанины («взрыв обуви у NPC»). Процедурный
-  // шаг с задушенными амплитудами (v34) — тот же, что у Давины. Инстанс создаётся
-  // ПОСЛЕ applyPersonaVariant — сутулость/чиби-голова входят в rest-кэш.
+  // v39: процедурная анимация вместо mixer-клипа 'andar'. Замер по GLB: клип
+  // махал стопой на 85° и бедром на 45° — на пользовательской раскраске весов
+  // это рвало обувь и штанины («взрыв обуви у NPC»). Процедурный шаг с теми же
+  // задушенными амплитудами, что у Давины (v34). Инстанс ПОСЛЕ
+  // applyPersonaVariant — сутулость/чиби-голова входят в rest-кэш; физика
+  // одежды (подол/шнурки) строится на геометрии этого инстанса.
   const proc=makeProcAnim(obj, (G.personaAnims&&G.personaAnims[key])||[]);
-  const w={ obj, path, idx:1, speed:speed||1.1, wait:0, t:Math.random()*10, name, dialog,
-            proc };
+  const w={ obj, proc, path, idx:1, speed:speed||1.1, wait:0, t:Math.random()*10, name, dialog,
+            moving:false };
   w.update=(dt)=>{
     w.t+=dt;
     const target=w.path[w.idx];
     const dx=target[0]-w.obj.position.x, dz=target[1]-w.obj.position.z;
     const d=Math.hypot(dx,dz);
-    let walking=false;
-    if(w.wait>0){ w.wait-=dt; }                                   // стоит: idle-поза
+    w.moving=false;
+    if(w.wait>0){ w.wait-=dt; }
     else if(d<0.35){ w.idx=(w.idx+1)%w.path.length; w.wait=0.6+Math.random()*1.8; }
     else {
       const step=Math.min(d, w.speed*dt);
       w.obj.position.x+=dx/d*step;
       w.obj.position.z+=dz/d*step;
       w.obj.rotation.y=Math.atan2(dx,dz);
-      walking=true;                                              // шаг к цели
+      w.moving=true;
     }
-    w.proc.update(dt, {moving:walking, run:false, onGround:true,
-                       spd:(w.speed||1.1)/1.1});                 // темп под скорость NPC
+    proc.update(dt, {moving:w.moving, run:false, onGround:true, vy:0});
   };
   G.walkers.push(w);
   if(dialog) TALKERS.push(w);
@@ -909,8 +909,7 @@ function loadModelTrees(){
   const proto={winter:[],green:[]};
   let left=TREE_WINTER.length+TREE_GREEN.length;
   function decode(name,kind){
-    dqLoadGLB(name, gltf=>{
-      if(!gltf){ console.warn('дерево не загружено:', name); if(--left===0) placeModelTrees(); return; }
+    dpLoadGLB(name, gltf=>{
       const src=gltf.scene;
       src.traverse(o=>{ if(o.isMesh){ o.castShadow=true; o.receiveShadow=false; } });
       const box=new THREE.Box3().setFromObject(src);
@@ -921,7 +920,7 @@ function loadModelTrees(){
       wrap.userData={h:size.y};
       proto[kind].push(wrap);
       if(--left===0) placeModelTrees();
-    });
+    },()=>{ console.warn('дерево не декодировано:', name); if(--left===0) placeModelTrees(); });
   }
   function put(x,z,kind,targetH){
     const arr=proto[kind];
@@ -956,7 +955,6 @@ function loadModelTrees(){
     }
     inst.instanceColor && (inst.instanceColor.needsUpdate=true);
     G.scene.add(inst);
-    G.stats.decorBulbs+=n;
     const star=new THREE.Mesh(new THREE.OctahedronGeometry(0.34,0),
       new THREE.MeshBasicMaterial({color:0xffc400}));
     star.position.set(tx, maxY+0.34, tz); star.rotation.z=0.4;

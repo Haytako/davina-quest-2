@@ -1,100 +1,92 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Сборка DAVINA QUEST 2 v39 — РОЖДЕСТВЕНСКАЯ ИСТОРИЯ, M1.
-Два режима вывода:
-  1) dist/davina-quest-2-v39.html — самодостаточный билд (three.js, GLTFLoader,
-     base64 GLB персонажей и модули зашиты внутрь; работает офлайн с file://);
-  2) index.html (корень репозитория) — Pages-режим: ТОНКИЙ вход (~5 КБ),
-     который грузит three.min.js/GLTFLoader/core.js/city.js/davina_proc.js
-     из src/ и модели (assets/davina_v2.glb, src/assets_trees/*.glb) прямо из
-     репозитория — файлы там уже есть и сверены побайтово с локальными по
-     git blob SHA. Это позволяет обновлять игру на GitHub Pages маленькими
-     коммитами через API (13 МБ билд через contents API не положить).
-v39 — «чистая переработка анимации людей» (разбор GLB скриптами
-scripts/dq2_analyze_glb.py и scripts/dq2_analyze_anims.py):
-1) Причина «взрыва обуви у NPC» найдена: NPC ходили mixer-клипом 'andar'
-   (стопа до 85°, бедро 45°) — на пользовательской раскраске весов это рвало
-   обувь/штанины. У Давины шаг задушен (v34). Теперь ВСЕ ходят процедурой:
-   davina_proc.js переписан на фабрику makeProcAnim — у каждого NPC свой
-   инстанс (кости/rest/фазы), mixer у NPC снят совсем.
-2) Причина «лент между ног» найдена: правило v36/v38 пинило Onepiece_01/02
-   к груди, а это ПОДВЯЗКИ на ногах + бантики на груди — их исходные веса
-   корректны. Правило удалено, веса файла не трогаются.
-3) Алиасы старых GLB (lu/bento/ines/multidao) убраны — все 12 NPC k:'davina'.
-v37: NPC читаются как РАЗНЫЕ люди — точный цвет волос/бровей, мужчины/старик
-без платья, вязаные шапки с помпоном, трость старика; dist — davina-quest-2."""
-import base64, json, os, sys
+"""Сборка DAVINA QUEST 2 — РОЖДЕСТВЕНСКАЯ ИСТОРИЯ, M1.
+v42 — АРХИТЕКТУРА: ТЯЖЁЛЫЕ АССЕТЫ — ОТДЕЛЬНЫМИ ФАЙЛАМИ (просьба игрока:
+«модель получилась тяжёлой поэтому она осталась отдельно; зачем опять
+делать всё одним файлом — это только лагов добавляет»):
+  - НИКАКИХ base64 в HTML: модель Давины и все деревья лежат файлами в
+    assets/ рядом с index.html; игра грузит их по HTTP (dpLoadGLB в core.js).
+  - HTML = только код (three + GLTFLoader + модули), ~3 MB вместо 13.7 MB:
+    браузер не держит в памяти гигантскую строку и не декодирует её atob-ом.
+  - Модель davina_v2.glb — ИСПРАВЛЕННАЯ (веса сшиты прямо в файле скриптом
+    bake_model_v42.py, маркер asset.extras.dpBake=42; рантайм-фиксы весов
+    в davina_proc.js пропускаются). Тот же файл лежит в репо — «модель на
+    гитхабе» исправлена сама по себе.
+  - Будущие разные NPC: положить GLB в assets/ + добавить строку в
+    DQ_ASSETS (сборка) и PERSONA_KEYS (core.js) — код сам подхватит.
+  - Запуск: через launcher.py / start.bat (локальный HTTP-сервер);
+    открытие index.html двойным кликом (file://) больше не работает —
+    браузер блокирует подгрузку файлов с file://.
+
+История: v33 модель из Blender; v34 оси рук; v35 веса одежды; v36 правила v2,
+NPC-варианты; v37 разные люди; v38 proc-фабрика; v39 физика (снята); v40
+«одежда едина» + ленты на свою ногу; v41 сшивка швов dpSewSeams + мягкий
+градиент подола; v41 — всё это теперь ЗАПЕЧЕНО в GLB (v42)."""
+import hashlib, json, os, shutil, sys
 
 BASE = "/home/z/my-project/scripts/v32"
-PEOPLE = "/home/z/my-project/scripts/assets/people"
-TREES = "/home/z/my-project/scripts/v32/assets_trees"
-OUT = "/home/z/my-project/download/void-rift/dist/davina-quest-2-v39.html"
-OUT_PAGES = "/home/z/my-project/download/github-upload/index.html"  # Pages-режим: тонкий вход репозитория
+TREES = f"{BASE}/assets_trees"
+DAVINA = f"{BASE}/assets_people/davina_v2_fixed.glb"
 
+# куда кладём сборку: снапшот версии, корень «гитхаб»-репо, локальная папка игры
+LOCS = [
+    "/home/z/my-project/download/void-rift/dist/davina-quest-2-v42",
+    "/home/z/my-project/download/github-upload",
+    "/home/z/my-project/download/void-rift/game",
+]
+
+# манифест ассетов: имя -> файл-источник; в HTML попадает как assets/...
 ASSETS = {
-    # v35: единственная модель человека — Давина; NPC — её перекрашенные клоны
-    "davina":       f"{BASE}/assets_people/davina_v2.glb",   # модель игрока (Blender-сборка пользователя, без сжатия)
+    "davina": DAVINA,  # игрок + NPC (клоны), веса сшиты в файле
 }
-# зимние уличные деревья + зелёные пайны для ёлок (Quaternius Ultimate Nature, CC0)
 for _t in ("PineTree_Snow_1", "PineTree_Snow_2", "PineTree_Snow_3",
            "CommonTree_Snow_1", "BirchTree_Snow_1",
-           "PineTree_1", "PineTree_2", "PineTree_3"):
+           "PineTree_1", "PineTree_2", "PineTree_3",
+           "country_1", "country_2", "country_3", "country_4"):
     ASSETS[_t] = f"{TREES}/{_t}.glb"
-# загородные деревья: одномеши с вершинными цветами (merge_country_trees.py)
-for _t in ("country_1", "country_2", "country_3", "country_4"):
-    ASSETS[_t] = f"{TREES}/{_t}.glb"
+
+def asset_rel(name):
+    # davina лежит в корне assets/ (на неё ссылается «гитхаб»), деревья — в nature/
+    return "assets/davina_v2.glb" if name == "davina" else f"assets/nature/{name}.glb"
 
 def read(p):
     with open(p, "r", encoding="utf-8") as f: return f.read()
 
-def b64(p):
-    with open(p, "rb") as f: return base64.b64encode(f.read()).decode()
+def md5(p):
+    with open(p, "rb") as f: return hashlib.md5(f.read()).hexdigest()
 
 def main():
     tpl = read(f"{BASE}/akihabara_source.html")
-    assets = {k: "data:model/gltf-binary;base64," + b64(v) for k, v in ASSETS.items()}
-    size_mb = sum(len(v) for v in assets.values()) / 1e6
-    print(f"assets: {size_mb:.1f} MB base64")
+    manifest = {k: asset_rel(k) for k in ASSETS}
 
     out = (tpl
         .replace("/*__THREE_MIN__*/", read(f"{BASE}/three.min.js"))
         .replace("/*__GLTF_LOADER__*/", read(f"{BASE}/GLTFLoader.js"))
         .replace("/*__DAVINA_PROC__*/", read(f"{BASE}/davina_proc.js"))
-        .replace("/*__ASSETS__*/", "const ASSET_B64=" + json.dumps(assets) + ";")
+        .replace("/*__ASSETS__*/", "const DQ_ASSETS=" + json.dumps(manifest, indent=1) + ";")
         .replace("/*__CORE__*/", read(f"{BASE}/core.js"))
         .replace("/*__CITY__*/", read(f"{BASE}/city.js")))
 
-    # проверка: все плейсхолдеры заменены
     for ph in ("__THREE_MIN__", "__GLTF_LOADER__", "__DAVINA_PROC__", "__ASSETS__", "__CORE__", "__CITY__"):
         if ph in out:
             print(f"FAIL: placeholder {ph} не заменён"); sys.exit(1)
+    if "ASSET_B64" in out or "base64," in out.split("</script>")[0]:
+        print("ВНИМАНИЕ: в HTML остался base64-ассет")
 
-    os.makedirs(os.path.dirname(OUT), exist_ok=True)
-    with open(OUT, "w", encoding="utf-8") as f: f.write(out)
-    print(f"OK -> {OUT}  ({os.path.getsize(OUT)/1e6:.1f} MB)")
+    html_md5 = hashlib.md5(out.encode("utf-8")).hexdigest()
+    for loc in LOCS:
+        os.makedirs(loc, exist_ok=True)
+        with open(f"{loc}/index.html", "w", encoding="utf-8") as f: f.write(out)
+        for name, src in ASSETS.items():
+            dst = os.path.join(loc, asset_rel(name))
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            shutil.copyfile(src, dst)
+        print(f"{loc}: index.html {len(out)/1e6:.2f} MB (md5 {html_md5[:10]}), "
+              f"ассетов {len(ASSETS)}, davina md5 {md5(os.path.join(loc,'assets/davina_v2.glb'))[:10]}")
 
-    # ---------- Pages-режим (v39): тонкий корневой index.html ----------
-    # Модели НЕ зашиты: index.html грузит их прямо из репозитория —
-    #   assets/davina_v2.glb и src/assets_trees/*.glb (файлы там уже есть,
-    #   побайтово сверены с локальными по git blob SHA). Это позволяет
-    #   обновлять игру на GitHub Pages маленькими коммитами через API.
-    urls = {"davina": "assets/davina_v2.glb"}
-    for _t in ASSETS:
-        if _t != "davina":
-            urls[_t] = f"src/assets_trees/{_t}.glb"
-    pages = (tpl
-        .replace('<script>/*__THREE_MIN__*/</script>',  '<script src="src/three.min.js"></script>')
-        .replace('<script>/*__GLTF_LOADER__*/</script>','<script src="src/GLTFLoader.js"></script>')
-        .replace('<script>/*__ASSETS__*/</script>',     '<script>const ASSET_URLS=' + json.dumps(urls) + ';</script>')
-        .replace('<script>/*__CORE__*/</script>',       '<script src="src/core.js"></script>')
-        .replace('<script>/*__DAVINA_PROC__*/</script>','<script src="src/davina_proc.js"></script>')
-        .replace('<script>/*__CITY__*/</script>',       '<script src="src/city.js"></script>'))
-    for ph in ("__THREE_MIN__", "__GLTF_LOADER__", "__DAVINA_PROC__", "__ASSETS__", "__CORE__", "__CITY__"):
-        if ph in pages:
-            print(f"FAIL: pages placeholder {ph} не заменён"); sys.exit(1)
-    os.makedirs(os.path.dirname(OUT_PAGES), exist_ok=True)
-    with open(OUT_PAGES, "w", encoding="utf-8") as f: f.write(pages)
-    print(f"OK -> {OUT_PAGES}  ({os.path.getsize(OUT_PAGES)/1e3:.1f} KB, Pages-режим)")
+    total = os.path.getsize(DAVINA) + sum(os.path.getsize(v) for k, v in ASSETS.items() if k != "davina")
+    print(f"модели файлами: {total/1e6:.1f} MB (в HTML их больше нет)")
+    print("OK: v42 собрана — index.html + assets/ в 3 местах")
 
 if __name__ == "__main__":
     main()
