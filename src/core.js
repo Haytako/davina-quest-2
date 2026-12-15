@@ -430,6 +430,15 @@ function updatePlayer(dt){
   let cx = nx + fx*Math.cos(G.pitch)*cd;
   let cz = nz + fz*Math.cos(G.pitch)*cd;
   let cy = Math.max(ty - sinP*cd + 0.25, groundAt(cx,cz)+0.4);
+  // v44: игрок в помещении (лавка) — камеру не выпускаем сквозь стены/дверь:
+  // зажимаем во внутренний объём комнаты (будущие интерьеры зададут свой rect)
+  const SR=G.shopRect;
+  if(SR && nx>SR.x0-0.3 && nx<SR.x1+0.3 && nz>SR.z0-0.3 && nz<SR.z1+0.3){
+    const m=0.55;
+    cx=Math.min(SR.x1-0.28-m, Math.max(SR.x0+0.28+m, cx));
+    cz=Math.min(SR.z1-0.28-m, Math.max(SR.z0+0.28+m, cz));
+    cy=Math.min(cy, SR.roofY-0.4);
+  }
   cam.position.set(cx, cy, cz);
   cam.lookAt(nx, ty, nz);
 }
@@ -468,9 +477,14 @@ function updateSnow(dt){
   const s=G.snow; if(!s) return;
   s.t+=dt;
   const p=G.player.pos, a=s.geo.attributes.position.array;
+  const shop=G.shopRect;   // v44: в лавке под крышей снега нет
   for(let i=0;i<s.COUNT;i++){
     a[i*3+1]-=s.spd[i]*dt;
     a[i*3]  +=(s.drf[i]+Math.sin(s.t*0.8+s.ph[i])*0.35)*dt;
+    if(shop && a[i*3]>shop.x0 && a[i*3]<shop.x1 && a[i*3+2]>shop.z0 && a[i*3+2]<shop.z1
+       && a[i*3+1]<shop.roofY){
+      a[i*3+1]=shop.roofY+0.5;                       // снежинка «задута» обратно на крышу
+    }
     if(a[i*3+1]<p.y-4 || Math.abs(a[i*3]-p.x)>s.R || Math.abs(a[i*3+2]-p.z)>s.R){
       a[i*3]=p.x+(Math.random()*2-1)*s.R;
       a[i*3+2]=p.z+(Math.random()*2-1)*s.R;
@@ -519,7 +533,9 @@ function cloneSkinned(src){
 // появятся отдельные модели NPC — просто добавить файл в assets/ и строку
 // в DQ_ASSETS, этот цикл подхватит их сам.
 function loadPersonas(done){
-  const PERSONA_KEYS=['davina'];   // будущие разные NPC: 'npc_misha':'assets/npc_misha.glb' и т.д.
+  // v45: фабрика персонажей — процедурные м/ж модели на скелете Давины
+  // (та же rest-поза и имена костей -> proc-анимация/тинты/аттачменты работают)
+  const PERSONA_KEYS=['davina','npc_tatsumi','npc_gaku','npc_saori'];
   const names=PERSONA_KEYS.filter(k=>DQ_ASSETS[k]);
   let left=names.length;
   G.personas={}; G.personaAnims={};
@@ -559,8 +575,15 @@ function loadPersonas(done){
 // (коротая стрижка); v.old — сутулость (наклон UpperChest, радианы, mixer его
 // не анимирует — держится); v.chibi — крупная голова ребёнка (scale Head);
 // v.sh — сдвиг плеч ±мм для индивидуальности; v.noHoodie — скрыть худи.
-// Ушки/хвост кролика (Accessory_Rabbit*) у NPC скрыты всегда: розовые волосы,
-// ушки и хвост — атрибуты только самой Давины.
+// v44 «атака клонов — 2»: v.skin — множитель цвета кожи (SKIN*материалы);
+// v.headW/headY — ширина головы, v.neckW — толщина шеи, v.hipsW — таз;
+// v.noStrings — убрать шнурки худи (кости HoodString -> 0.02);
+// v.hs — ярусы причёски {t1:чёлка, t2:середина, t3:затылок} множители длины;
+// v.hsBackOff — скрыть HairBack (собранные/короткие причёски);
+// v.style — 'ponytail'|'bun'|'twin' — аттачмент к кости головы (цвет = HAIR-тинт);
+// v.glasses — цвет оправы (true = тёмная), v.beard — цвет бороды+усов,
+// v.muffs — наушники, v.scarf — шарф (кольцо+хвост на шее), v.chain — цепь/часы,
+// v.lip — губы (FaceMouth multiply); v.hover — призрак плывёт (city.js).
 function applyPersonaVariant(obj, v){
   if(!v) return;
   if(v.h){
@@ -591,6 +614,16 @@ function applyPersonaVariant(obj, v){
       if(v.old && o.name==='J_Bip_C_UpperChest')
         o.quaternion.multiply(new THREE.Quaternion().setFromAxisAngle(
           new THREE.Vector3(1,0,0), v.old));
+      // v44: пропорции — у каждого своё тело, а не одно на всех
+      if(v.headW && o.name==='J_Bip_C_Head' && !v.chibi) o.scale.set(v.headW, v.headY||1, v.headW);
+      if(v.neckW && o.name==='J_Bip_C_Neck') o.scale.setScalar(v.neckW);
+      if(v.hipsW && o.name==='J_Bip_C_Hips') o.scale.set(v.hipsW, 1, 1);
+      if(v.noStrings && /J_Sec_[LR]_HoodString/.test(o.name)) o.scale.setScalar(0.02);
+      // v44: ярусы причёски — множители длины прядей (чёлка/середина/затылок)
+      if(v.hs && /J_Sec_Hair[123]_\d+$/.test(o.name)){
+        const s=v.hs['t'+o.name.match(/J_Sec_Hair([123])_\d+$/)[1]];
+        if(s!=null) o.scale.multiplyScalar(s);
+      }
       return;
     }
     if(!o.isMesh || !o.material) return;
@@ -603,9 +636,11 @@ function applyPersonaVariant(obj, v){
       // v37: группы материалов гасим точечно (Material.visible) — модель
       // декомпозирована по материалам, сокрытие меша целиком било по лишнему
       if(nm.indexOf('Accessory_Rabbit')>=0) m2.visible=false;   // ушки/хвост — только у Давины
-      if(v.male && nm.indexOf('HairBack')>=0) m2.visible=false; // мужская стрижка: без длинных прядей
+      // v44: мужская стрижка И собранные причёски — без длинных прядей сзади
+      if((v.male || v.hsBackOff) && nm.indexOf('HairBack')>=0) m2.visible=false;
       if((v.male||v.old) && nm.indexOf('Onepiece')>=0) m2.visible=false; // мужчины/старик без платья: куртка+штаны
       if(v.noHoodie && nm.indexOf('Tops_01')>=0) m2.visible=false;       // без худи
+      if(v.dress && nm.indexOf('Tops_01')>=0) m2.visible=false;          // v44: платье (Onepiece виден)
       for(const t of tints){
         if(nm.indexOf(t[0])>=0){
           if(/HAIR|FaceBrow/.test(nm)){         // v37: волосы/брови — ТОЧНЫЙ цвет
@@ -641,13 +676,128 @@ function applyPersonaVariant(obj, v){
     cap.position.set(0,0.09,0);                   // выше бровей: пивот кости — у основания черепа
     headBone.add(cap);
   }
+  // ---------- v44: причёски-аттачменты и аксессуары — «атака клонов» кончилась ----------
+  const hairHex=(v.tints||[]).filter(t=>t[0]==='HAIR').map(t=>t[1])[0];
+  const hairMat=new THREE.MeshLambertMaterial({color:new THREE.Color(hairHex!=null?hairHex:0x2a2732)});
+  const putOnHead=(m)=>{ m.traverse?m.traverse(o=>{if(o.isMesh)o.castShadow=true;}):(m.castShadow=true); headBone.add(m); return m; };
+  if(headBone && v.style==='ponytail'){
+    const pt=new THREE.Group(); pt.name='NPC_Ponytail';
+    const base=new THREE.Mesh(new THREE.SphereGeometry(0.037,8,6), hairMat);
+    const shaft=new THREE.Mesh(new THREE.CylinderGeometry(0.026,0.042,0.30,8), hairMat);
+    shaft.position.y=-0.16;
+    const tip=new THREE.Mesh(new THREE.SphereGeometry(0.042,8,6), hairMat);
+    tip.position.y=-0.31; tip.scale.set(1,1.25,1);
+    pt.add(base,shaft,tip);
+    pt.position.set(0,0.115,-0.078); pt.rotation.x=0.45;
+    putOnHead(pt);
+  }
+  if(headBone && v.style==='bun'){
+    const bun=new THREE.Mesh(new THREE.SphereGeometry(0.054,10,8), hairMat);
+    bun.name='NPC_Bun'; bun.scale.set(1.12,0.82,1.0);
+    bun.position.set(0,0.152,-0.054);
+    putOnHead(bun);
+  }
+  if(headBone && v.style==='twin'){
+    for(const sx of [-1,1]){
+      const g=new THREE.Group(); g.name='NPC_Twin';
+      const shaft=new THREE.Mesh(new THREE.CylinderGeometry(0.023,0.034,0.24,8), hairMat);
+      shaft.position.y=-0.13;
+      const tip=new THREE.Mesh(new THREE.SphereGeometry(0.034,8,6), hairMat);
+      tip.position.y=-0.25; tip.scale.set(1,1.3,1);
+      g.add(shaft,tip);
+      g.position.set(sx*0.092,0.088,-0.018); g.rotation.x=0.22; g.rotation.z=sx*-0.20;
+      putOnHead(g);
+    }
+  }
+  if(headBone && v.glasses){
+    const gm=new THREE.MeshLambertMaterial({color:new THREE.Color(v.glasses===true?0x1e1e26:v.glasses)});
+    const gl=new THREE.Group(); gl.name='NPC_Glasses';
+    const lensMat=new THREE.MeshBasicMaterial({color:0xbfd8e8, transparent:true, opacity:0.20, depthWrite:false});
+    for(const sx of [-1,1]){
+      const rim=new THREE.Mesh(new THREE.TorusGeometry(0.031,0.005,6,14), gm);
+      rim.position.set(sx*0.038,0.098,0.092);
+      const lens=new THREE.Mesh(new THREE.CircleGeometry(0.028,12), lensMat);
+      lens.position.set(sx*0.038,0.098,0.093);
+      const temple=new THREE.Mesh(new THREE.BoxGeometry(0.006,0.005,0.095), gm);
+      temple.position.set(sx*0.063,0.104,0.042);
+      gl.add(rim,lens,temple);
+    }
+    const bridge=new THREE.Mesh(new THREE.BoxGeometry(0.026,0.005,0.006), gm);
+    bridge.position.set(0,0.104,0.095);
+    gl.add(bridge);
+    headBone.add(gl);
+  }
+  if(headBone && v.beard){
+    const bm=new THREE.MeshLambertMaterial({color:new THREE.Color(v.beard)});
+    const brd=new THREE.Group(); brd.name='NPC_Beard';
+    const chin=new THREE.Mesh(new THREE.SphereGeometry(0.050,10,8), bm);
+    chin.scale.set(1.06,0.68,0.58); chin.position.set(0,-0.040,0.070);
+    const must=new THREE.Mesh(new THREE.BoxGeometry(0.052,0.012,0.014), bm);
+    must.position.set(0,-0.012,0.086);
+    brd.add(chin,must);
+    headBone.add(brd);
+  }
+  if(headBone && v.muffs){
+    const mm=new THREE.MeshLambertMaterial({color:new THREE.Color(v.muffs)});
+    const band=new THREE.Mesh(new THREE.TorusGeometry(0.089,0.008,6,16,Math.PI), mm);
+    band.position.set(0,0.086,0);
+    const gl=new THREE.Group(); gl.name='NPC_Muffs'; gl.add(band);
+    for(const sx of [-1,1]){
+      const cup=new THREE.Mesh(new THREE.SphereGeometry(0.033,10,8), mm);
+      cup.scale.set(1,1,0.7); cup.position.set(sx*0.088,0.082,0.004);
+      gl.add(cup);
+    }
+    headBone.add(gl);
+  }
+  if(v.scarf){
+    const sm=new THREE.MeshLambertMaterial({color:new THREE.Color(v.scarf)});
+    let anchor=null;
+    obj.traverse(o=>{ if(o.isBone && o.name==='J_Bip_C_Neck') anchor=o; });
+    if(!anchor && headBone) anchor=headBone;
+    if(anchor){
+      const sc=new THREE.Group(); sc.name='NPC_Scarf';
+      const ring=new THREE.Mesh(new THREE.TorusGeometry(0.058,0.021,8,16), sm);
+      ring.rotation.x=Math.PI/2; ring.position.y=0.012;
+      const tail=new THREE.Mesh(new THREE.BoxGeometry(0.056,0.21,0.018), sm);
+      tail.position.set(0.052,-0.085,0.052); tail.rotation.z=-0.14;
+      sc.add(ring,tail);
+      anchor.add(sc);
+    }
+  }
+  if(v.chain){
+    const cm=new THREE.MeshLambertMaterial({color:new THREE.Color(v.chain)});
+    let anchor=null;
+    obj.traverse(o=>{ if(o.isBone && o.name==='J_Bip_C_Neck') anchor=o; });
+    if(anchor){
+      const ch=new THREE.Group(); ch.name='NPC_Chain';
+      const ring=new THREE.Mesh(new THREE.TorusGeometry(0.052,0.006,6,18), cm);
+      ring.rotation.x=Math.PI/2-0.45; ring.position.set(0,-0.045,0.022);
+      const watch=new THREE.Mesh(new THREE.CylinderGeometry(0.017,0.017,0.008,10), cm);
+      watch.rotation.x=Math.PI/2; watch.position.set(0,-0.085,0.075);
+      ch.add(ring,watch);
+      anchor.add(ch);
+    }
+  }
   // v37/v43: трость старика. v43 M2 — трость В КИСТИ (J_Bip_L_Hand): раньше
   // висела офсетом у бедра и «уезжала» на чиби-масштабах, старик читался
   // девочкой. Теперь движется с рукой на любой походке.
-  if(v.old){
+  // v44: v.cane — трость БЕЗ сутулости (Маруяма держится прямо), v.knob —
+  // цвет набалдашника (золото для лавочника).
+  if(v.cane || v.old){
     const cane=new THREE.Mesh(new THREE.CylinderGeometry(0.016,0.02,0.72,8),
       new THREE.MeshLambertMaterial({color:0x4A3A2A}));
     cane.name='NPC_Cane'; cane.castShadow=true;
+    if(v.knob){
+      const knob=new THREE.Mesh(new THREE.SphereGeometry(0.027,10,8),
+        new THREE.MeshLambertMaterial({color:new THREE.Color(v.knob)}));
+      knob.name='NPC_CaneKnob'; knob.castShadow=true;
+      knob.position.y=0.385;
+      cane.add(knob);
+      const collar=new THREE.Mesh(new THREE.TorusGeometry(0.021,0.005,6,12),
+        new THREE.MeshLambertMaterial({color:new THREE.Color(v.knob)}));
+      collar.rotation.x=Math.PI/2; collar.position.y=0.345;
+      cane.add(collar);
+    }
     let handBone=null;
     obj.traverse(o=>{ if(o.isBone && o.name==='J_Bip_L_Hand') handBone=o; });
     if(handBone){
