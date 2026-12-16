@@ -27,8 +27,8 @@ import json, re, struct, math, sys
 import numpy as np
 from collections import defaultdict
 
-SRC = "/home/z/my-project/scripts/v32/assets_people/davina_v2.glb"
-DST = "/home/z/my-project/scripts/v32/assets_people/davina_v2_fixed.glb"
+SRC = "/home/z/my-project/scripts/dq2/assets_people/davina_v2.glb"
+DST = "/home/z/my-project/scripts/dq2/assets_people/davina_v2_fixed.glb"
 
 raw = open(SRC, "rb").read()
 magic, ver, total = struct.unpack_from("<III", raw, 0)

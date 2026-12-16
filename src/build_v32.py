@@ -24,7 +24,7 @@ NPC-варианты; v37 разные люди; v38 proc-фабрика; v39 ф
 градиент подола; v41 — всё это теперь ЗАПЕЧЕНО в GLB (v42)."""
 import hashlib, json, os, shutil, sys
 
-BASE = "/home/z/my-project/scripts/v32"
+BASE = "/home/z/my-project/scripts/dq2"
 TREES = f"{BASE}/assets_trees"
 DAVINA = f"{BASE}/assets_people/davina_v3.glb"   # v46: переодетая (сломанная VRoid-одежда выпилена, вшит процедурный зимний костюм)
 
