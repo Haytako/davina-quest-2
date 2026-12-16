@@ -82,6 +82,6 @@
 ## Файлы вехи v34
 - `dist/void-rift-v34.html` — играбельный билд.
 - `assets/davina_v2.glb` — модель Давины (без изменений с v33).
-- `scripts/v32/`: davina_proc.js (правки рук/амплитуд), test_diag34.py
+- `scripts/dq2/`: davina_proc.js (правки рук/амплитуд), test_diag34.py
   (диагностический стенд), build_v32.py/check_v32.py (v34).
 - `repo/davina-quest-2/` — готовый git-репозиторий вехи.

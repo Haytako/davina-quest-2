@@ -1,9 +1,9 @@
 # DAVINA QUEST 2 — STATUS v47/v48
 ## Костюм Давины + ОЖИВЛЕНИЕ АКИХАБАРЫ
-Дата: 2026-12-16 · сборка: `python3 /home/z/my-project/scripts/v32/build_v32.py`
+Дата: 2026-12-16 · сборка: `python3 /home/z/my-project/scripts/game/build_dq2.py`
 Фабрика: `python3 /home/z/my-project/scripts/charfactory_build.py`
 Костюм: `python3 /home/z/my-project/scripts/davina_redress.py`
-Проверка: `check_v46.py` → **13/13 PASS** (23 человека, 26 movers, 17 собеседников)
+Проверка: `check_dq2.py` → **13/13 PASS** (23 человека, 26 movers, 17 собеседников)
 
 ---
 
@@ -75,7 +75,7 @@ npc_maruyama (седой ёжик, очки, борода, цепочка с ч�
 
 ## 4. Чекер
 
-`check_v46.py`: T1 обновлён `13 человек` → `>=20 человек (13 ростер +
+`check_dq2.py`: T1 обновлён `13 человек` → `>=20 человек (13 ростер +
 толпа + колядовщики)`. Итог 13/13 PASS: персон 10, людей 23, коллизий 267,
 мovers 26, искры 38, квест door→ghost→arcade, призрак единственный (spawned
 1 раз после фикса v46), JS-ошибок нет.

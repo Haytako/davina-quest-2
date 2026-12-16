@@ -1,7 +1,7 @@
 # DAVINA QUEST 2 — STATUS v44
 ## «Атака клонов — 2» + ЛАВКА МАРУЯМЫ КАК ПОМЕЩЕНИЕ
-Дата: 2026-12-15 · ветка: main · сборка: `python3 /home/z/my-project/scripts/v32/build_v32.py`
-Проверка: `python3 /home/z/my-project/scripts/v32/check_v44b.py` → **12/12 PASS**, 8 кадров.
+Дата: 2026-12-15 · ветка: main · сборка: `python3 /home/z/my-project/scripts/dq2/build_v32.py`
+Проверка: `python3 /home/z/my-project/scripts/dq2/check_v44b.py` → **12/12 PASS**, 8 кадров.
 
 ---
 

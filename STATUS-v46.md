@@ -1,7 +1,7 @@
 # DAVINA QUEST 2 — STATUS v46
 ## Фикс лага лавки · фабрика ×3 (9 персон) · Давина переодета (уровень актива)
-Дата: 2026-12-16 · сборка: `python3 /home/z/my-project/scripts/v32/build_v32.py`
-Проверка: `python3 /home/z/my-project/scripts/v32/check_v46.py` — T0–T12 PASS
+Дата: 2026-12-16 · сборка: `python3 /home/z/my-project/scripts/dq2/build_v32.py`
+Проверка: `python3 /home/z/my-project/scripts/dq2/check_v46.py` — T0–T12 PASS
 
 ---
 

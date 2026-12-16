@@ -1,6 +1,6 @@
 # DAVINA QUEST 2 — STATUS v48
 ## Оживление Акихабары + лавка в здании + новый костюм Давины
-Дата: 2026-12-16 · сборка: `python3 /home/z/my-project/scripts/v32/build_v32.py`
+Дата: 2026-12-16 · сборка: `python3 /home/z/my-project/scripts/dq2/build_v32.py`
 Проверка: `check_v44b.py` → **12/12 PASS** (кадры в `scripts/v48shots/`).
 
 ---

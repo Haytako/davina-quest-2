@@ -1,6 +1,6 @@
 # DAVINA QUEST 2 — STATUS v45
 ## ФАБРИКА ПЕРСОНАЖЕЙ («свой VRoid») + расадка NPC
-Дата: 2026-12-15 · сборка: `python3 /home/z/my-project/scripts/v32/build_v32.py`
+Дата: 2026-12-15 · сборка: `python3 /home/z/my-project/scripts/dq2/build_v32.py`
 Фабрика: `python3 /home/z/my-project/scripts/charfactory_build.py`
 Проверка: `check_v44b.py` → 12/12 PASS (с 4 персонами), крупные планы NPC — в `SCREENSHOTS-v45/`.
 

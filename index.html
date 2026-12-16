@@ -6637,9 +6637,8 @@ function buildCity(){
     vending(vx,vz,ry);
   }
 
-  // --- скамейки и такси ---
+  // --- скамейки; v49: статичные машины убраны — весь транспорт ездит (makeTraffic) ---
   bench(-16.4,-124,Math.PI/2); bench(16.4,-124,-Math.PI/2); bench(-16.4,20,Math.PI/2); bench(16.4,150,-Math.PI/2);
-  taxi(-6.5,-62.3,0.1); taxi(7,-132,Math.PI/2);
 
   // --- рождественский декор (сочельник) ---
   buildChristmas();
@@ -6770,8 +6769,13 @@ function updSpk(){ const s=document.getElementById('qspk'); if(s) s.textContent=
 const SPARK_POS=[];
 for(let i=0;i<8;i++) SPARK_POS.push([(i%2? 3.2:-3.2), -64-i*8]);            // от вокзальных улиц к площади
 for(let i=0;i<12;i++){ const a=i/12*6.283; SPARK_POS.push([Math.sin(a)*28, -148+Math.cos(a)*15]); } // кольцо площади
-for(let i=0;i<6;i++) SPARK_POS.push([-50+i*20, -192]);                      // вдоль виадука
-SPARK_POS.push([-18,-118],[18,-118],[-30,-133],[30,-136],[-20,-141],[20,-152],[0,-162],[-30,-166],[30,-139]);
+SPARK_POS[18]=[-16,-140.5];  // v49: точка кольца (i=10) в западном корпусе → на площадь
+// v49: линия «вдоль виадука» (z=-192) целиком попадала ВНУТРЬ здания станции
+// и была недоступна — поднята на южную кромку площади (z=-176, в границах плиты)
+for(let i=0;i<6;i++) SPARK_POS.push([-40+i*16, -176]);
+// v49: западная дуга кольца и угол у вокзала — в корпусах зданий; сдвинуты
+// на свободную мощёную часть площади (колонка x -14..-16 свободна)
+SPARK_POS.push([-6,-118],[18,-118],[-14,-129],[30,-136],[-14,-141],[20,-152],[0,-162],[-30,-166],[30,-139]);
 SPARK_POS.push([31.4,-177.5],[36.5,-178.9],[35.8,-178.7]);                  // v44: три искры ВНУТРИ лавки
 function makeSpark(x,z,gold,big){
   const m=new THREE.Mesh(new THREE.OctahedronGeometry(big?0.22:0.10),
@@ -7208,7 +7212,7 @@ function initQuest(){
   G.sparks=G.sparks||[];
   questHUD();
   makeShop();
-  buildShopShell();   // v48: лавка — как магазин ВНУТРИ здания (3 этажа над ней)
+  buildShopShell();   // v49: лавка — ПЕРВЫЙ ЭТАЖ здания (фасад + витринный проём)
   makeCabinet();
   for(const [x,z] of SPARK_POS) G.sparks.push(makeSpark(x,z,false));
   G.quest.sparksTotal=G.sparks.length;
@@ -7376,32 +7380,46 @@ function addCarolers(){
   }});
 }
 
-// ---------- коты ----------
+// ---------- коты (v49: 4 лапы, хвост-дуга прикреплён к крупу и изогнут) ----------
 function makeCat(x,z,y,ry,col){
   const grp=new THREE.Group();
   const bm=new THREE.MeshLambertMaterial({color:col});
   const body=new THREE.Mesh(new THREE.SphereGeometry(0.12,10,8), bm);
-  body.scale.set(0.85,0.72,1.35); body.position.y=0.115; body.castShadow=true; grp.add(body);
+  body.scale.set(0.82,0.60,1.32); body.position.y=0.155; body.castShadow=true; grp.add(body);
   const head=new THREE.Mesh(new THREE.SphereGeometry(0.075,10,8), bm);
-  head.position.set(0,0.22,0.16); grp.add(head);
+  head.position.set(0,0.245,0.15); grp.add(head);
   for(const sx of [-0.04,0.04]){
     const ear=new THREE.Mesh(new THREE.ConeGeometry(0.026,0.05,6), bm);
-    ear.position.set(sx,0.30,0.16); grp.add(ear);
+    ear.position.set(sx,0.325,0.15); grp.add(ear);
   }
   for(const sx of [-0.03,0.03]){
     const eye=new THREE.Mesh(new THREE.SphereGeometry(0.011,6,6),
       new THREE.MeshBasicMaterial({color:0x9adf6a}));
-    eye.position.set(sx,0.225,0.225); grp.add(eye);
+    eye.position.set(sx,0.25,0.215); grp.add(eye);
   }
-  const tail=new THREE.Mesh(new THREE.CylinderGeometry(0.018,0.024,0.26,6), bm);
-  tail.position.set(0,0.15,-0.24); tail.rotation.x=0.9; grp.add(tail);
+  // лапы: четыре столбика от брюха до земли
+  const legG=new THREE.CylinderGeometry(0.021,0.017,0.11,8);
+  for(const [lx,lz] of [[-0.052,0.085],[0.052,0.085],[-0.052,-0.085],[0.052,-0.085]]){
+    const lg=new THREE.Mesh(legG,bm);
+    lg.position.set(lx,0.055,lz); lg.castShadow=true; grp.add(lg);
+  }
+  // хвост: дуга из изгибов (CatmullRom + Tube), база В крупе — не «отдельная палка»
+  const tailG=new THREE.Group();
+  tailG.position.set(0,0.13,-0.14);
+  const tailCur=new THREE.CatmullRomCurve3([
+    new THREE.Vector3(0,0,-0.02), new THREE.Vector3(0,0.07,-0.11),
+    new THREE.Vector3(0,0.17,-0.09), new THREE.Vector3(0,0.23,-0.02)]);
+  const tail=new THREE.Mesh(new THREE.TubeGeometry(tailCur,10,0.017,6), bm);
+  tailG.add(tail); grp.add(tailG);
   grp.position.set(x,y,z); grp.rotation.y=ry;
   G.scene.add(grp);
   let t0=Math.random()*10;
   G.movers.push({update(dt){
     const t=(t0+=dt);
-    tail.rotation.z=Math.sin(t*1.7)*0.4;
+    tailG.rotation.z=Math.sin(t*1.7)*0.22;   // хвост качается от основания
+    tailG.rotation.x=Math.sin(t*0.6)*0.08;
     head.rotation.y=Math.sin(t*0.33)*0.7;
+    body.scale.y=0.60+Math.sin(t*1.1)*0.012; // дыхание
   }});
   return grp;
 }
@@ -7604,23 +7622,30 @@ function addStreetProps(){
   makeCardboard(24.5,-170.6,0.5);
 }
 
-// ---------- лавка — магазин ВНУТРИ здания (не пристройка) ----------
-// Над объёмом лавки достраиваются 3 этажа жилого дома с окнами; вход с улицы
-// сохраняется (дверь на южном фасаде), сбоку — вывеска-лезвие «ретро-игры».
+// ---------- лавка — ПЕРВЫЙ ЭТАЖ жилого здания (v49: магазин вписан в фасад,
+// а не «коробка с домом сверху»): фасад на z=-175.5 шире и глубже лавки,
+// витрины лавки (z=-175.9) утоплены в проём на 0.4 м, боковые устои и
+// lintel обрамляют витринный этаж. Вход с улицы сохранён.
 function buildShopShell(){
   const fx=facadeTexture('#a8a29a',3,51);
-  const H=10.2, cx=34.05, cz=-178.85;
-  const body=new THREE.Mesh(new THREE.BoxGeometry(8.6,H,7.0),
-    new THREE.MeshLambertMaterial({map:fx.map, emissive:0xffd9a5,
-      emissiveMap:fx.glow, emissiveIntensity:0.85}));
-  body.position.set(cx, 3.3+H/2, cz);
+  const H=10.2, cx=34.05, cz=-180.15;
+  const facM=()=>new THREE.MeshLambertMaterial({map:fx.map, emissive:0xffd9a5,
+    emissiveMap:fx.glow, emissiveIntensity:0.85});
+  const body=new THREE.Mesh(new THREE.BoxGeometry(9.4,H,9.3), facM());
+  body.position.set(cx, 3.3+H/2, cz);   // фасад z=-175.5, тыл z=-184.8
   body.castShadow=true; body.receiveShadow=true;
   G.scene.add(body);
-  const cap=new THREE.Mesh(new THREE.BoxGeometry(9.1,0.5,7.5), M.dark);
+  const cap=new THREE.Mesh(new THREE.BoxGeometry(9.9,0.5,9.8), M.dark);
   cap.position.set(cx, 3.3+H+0.2, cz); G.scene.add(cap);
-  G.buildingRects.push({x0:cx-4.3,x1:cx+4.3,z0:cz-3.5,z1:cz+3.5,h:3.3+H});
-  // вывеска над входом + навес в красно-белую полоску + лезвие сбоку
-  addBoard(G.scene, 34, 4.3, -175.62, 0, '丸山電気', '#1f3a5c', '#ffffff', 5.2);
+  // витринный проём: устои слева/справа от лавки + lintel над витринами
+  const pL=new THREE.Mesh(new THREE.BoxGeometry(1.0,3.42,0.55), facM());
+  pL.position.set(29.85,1.71,-175.72); pL.castShadow=true; G.scene.add(pL);
+  const pR=pL.clone(); pR.position.x=38.25; G.scene.add(pR);
+  const lin=new THREE.Mesh(new THREE.BoxGeometry(9.4,0.28,0.55), facM());
+  lin.position.set(cx,3.44,-175.72); G.scene.add(lin);
+  G.buildingRects.push({x0:cx-4.7,x1:cx+4.7,z0:cz-4.65,z1:cz+4.65,h:3.3+H});
+  // вывеска над проёмом + навес в красно-белую полоску + лезвие сбоку
+  addBoard(G.scene, 34, 4.35, -175.30, 0, '丸山電気', '#1f3a5c', '#ffffff', 5.2);
   if(!window.AWNING_TEX){
     window.AWNING_TEX=canvasTex('awning',128,64,(g,w,h)=>{
       for(let i=0;i<8;i++){ g.fillStyle=i%2?'#c23a3a':'#e8e2d4'; g.fillRect(i*16,0,16,h); }
@@ -7632,8 +7657,8 @@ function buildShopShell(){
   awn.position.set(34,3.02,-176.45);
   awn.rotation.x=-0.38;
   G.scene.add(awn);
-  addBlade(G.scene, 38.42, 5.6, -178.2, Math.PI/2, 'レトロ', '#c23a3a', '#ffffff', 4.6, 1.0);
-  G.decorAudit.push({kind:'blade',x:38.42,y:5.6,z:-178.2,ax:'z',w:1.0});
+  addBlade(G.scene, 38.95, 5.6, -178.2, Math.PI/2, 'レトロ', '#c23a3a', '#ffffff', 4.6, 1.0);
+  G.decorAudit.push({kind:'blade',x:38.95,y:5.6,z:-178.2,ax:'z',w:1.0});
 }
 
 // ---------- сборка оживления ----------

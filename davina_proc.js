@@ -441,15 +441,16 @@ function makeProcAnim(root, anims){
   // v38: без глобального флага DP._wfix — идемпотентность на метках геометрии
   // (_dpWeightsFixed/_dpHemExtended). Геометрия у клонов NPC общая с Давиной
   // (clone(true) не копирует BufferGeometry), так что фикс по-прежнему чинит всех.
-  // v42: веса и швы ЗАПЕЧЕНЫ прямо в GLB (asset.extras.dpBake=42, ставится
+  // v42: веса и швы ЗАПЕЧЕНЫ прямо в GLB (asset.extras.dpBake=42/43, ставится
   // при загрузке). Рантайм-фиксы весов пропускаем — иначе soften масштабировал
-  // бы подол второй раз. dpExtendHem остаётся: это правка геометрии (позиций).
+  // бы подол второй раз. v43: dpExtendHem тоже запечён в геометрию файла —
+  // тоже под флагом (старые GLB без маркера по-прежнему удлиняются кодом).
   if(!window.DPBAKED){
     dpFixClothWeights(root);   // v41: правила весов (подол — мягкий градиент)
     dpFixStraps(root);         // v40: ремешки на свою ногу
     dpSewSeams(root);          // v41: СШИВКА разошедшихся швов
+    dpExtendHem(root);         // подол вниз 2.5см (после шва: веса уже единые)
   }
-  dpExtendHem(root);         // подол вниз 2.5см (после шва: веса уже единые)
   const B=DP.bones;
   B._list=[];
   root.traverse(o=>{ if(o.isBone){ B[o.name]=o; B._list.push(o); } });

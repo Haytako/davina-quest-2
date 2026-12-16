@@ -24,20 +24,32 @@ NPC-варианты; v37 разные люди; v38 proc-фабрика; v39 ф
 градиент подола; v41 — всё это теперь ЗАПЕЧЕНО в GLB (v42)."""
 import hashlib, json, os, shutil, sys
 
-BASE = "/home/z/my-project/scripts/v32"
+BASE = "/home/z/my-project/scripts/dq2"
 TREES = f"{BASE}/assets_trees"
-DAVINA = f"{BASE}/assets_people/davina_v2_fixed.glb"
+DAVINA = f"{BASE}/assets_people/davina_v3.glb"   # v46: переодетая (сломанная VRoid-одежда выпилена, вшит процедурный зимний костюм)
 
 # куда кладём сборку: снапшот версии, корень «гитхаб»-репо, локальная папка игры
 LOCS = [
-    "/home/z/my-project/download/void-rift/dist/davina-quest-2-v42",
+    "/home/z/my-project/download/void-rift/dist/davina-quest-2-v43",
     "/home/z/my-project/download/github-upload",
     "/home/z/my-project/download/void-rift/game",
 ]
 
 # манифест ассетов: имя -> файл-источник; в HTML попадает как assets/...
 ASSETS = {
-    "davina": DAVINA,  # игрок + NPC (клоны), веса сшиты в файле
+    "davina": DAVINA,  # игрок (NPC на своих моделях), веса сшиты в файле
+    # v45: фабрика персонажей — процедурные модели на скелете Давины
+    "npc_tatsumi": "/home/z/my-project/scripts/charfactory_out/npc_tatsumi.glb",
+    "npc_gaku": "/home/z/my-project/scripts/charfactory_out/npc_gaku.glb",
+    "npc_saori": "/home/z/my-project/scripts/charfactory_out/npc_saori.glb",
+    # v46: призрак Маруямы, клерк Томо, Мина, Дзюн, дети Цуба/Мио —
+    # NPC больше не клоны Давины, у каждого своё тело/причёска/одежда
+    "npc_maruyama": "/home/z/my-project/scripts/charfactory_out/npc_maruyama.glb",
+    "npc_tomo": "/home/z/my-project/scripts/charfactory_out/npc_tomo.glb",
+    "npc_mina": "/home/z/my-project/scripts/charfactory_out/npc_mina.glb",
+    "npc_jun": "/home/z/my-project/scripts/charfactory_out/npc_jun.glb",
+    "npc_tsuba": "/home/z/my-project/scripts/charfactory_out/npc_tsuba.glb",
+    "npc_mio": "/home/z/my-project/scripts/charfactory_out/npc_mio.glb",
 }
 for _t in ("PineTree_Snow_1", "PineTree_Snow_2", "PineTree_Snow_3",
            "CommonTree_Snow_1", "BirchTree_Snow_1",
@@ -46,8 +58,12 @@ for _t in ("PineTree_Snow_1", "PineTree_Snow_2", "PineTree_Snow_3",
     ASSETS[_t] = f"{TREES}/{_t}.glb"
 
 def asset_rel(name):
-    # davina лежит в корне assets/ (на неё ссылается «гитхаб»), деревья — в nature/
-    return "assets/davina_v2.glb" if name == "davina" else f"assets/nature/{name}.glb"
+    # davina и фабричные NPC — в корне assets/, деревья — в nature/
+    if name == "davina":
+        return "assets/davina_v3.glb"
+    if name.startswith("npc_"):
+        return f"assets/{name}.glb"
+    return f"assets/nature/{name}.glb"
 
 def read(p):
     with open(p, "r", encoding="utf-8") as f: return f.read()
@@ -82,11 +98,11 @@ def main():
             os.makedirs(os.path.dirname(dst), exist_ok=True)
             shutil.copyfile(src, dst)
         print(f"{loc}: index.html {len(out)/1e6:.2f} MB (md5 {html_md5[:10]}), "
-              f"ассетов {len(ASSETS)}, davina md5 {md5(os.path.join(loc,'assets/davina_v2.glb'))[:10]}")
+              f"ассетов {len(ASSETS)}, davina md5 {md5(os.path.join(loc, asset_rel('davina')))[:10]}")
 
     total = os.path.getsize(DAVINA) + sum(os.path.getsize(v) for k, v in ASSETS.items() if k != "davina")
     print(f"модели файлами: {total/1e6:.1f} MB (в HTML их больше нет)")
-    print("OK: v42 собрана — index.html + assets/ в 3 местах")
+    print("OK: v43 собрана — index.html + assets/ в 3 местах")
 
 if __name__ == "__main__":
     main()
