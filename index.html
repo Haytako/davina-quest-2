@@ -6752,7 +6752,7 @@ function buildCity(){
         tints:[['HAIR',HAIR_AUBURN],['Tops_01_CLOTH',0xC9808C],['Bottoms_01_CLOTH',0x5A4E5E],
                ['Shoes_01_CLOTH',0x3A3238],['EyeIris',0x8A5A3A],['SKIN',0xDCAE96],['FaceMouth',0xC26A6A]]},
      dlg:['Добрый вечер! Лавка «Маруяма и Куроганэ»: приставки, картриджи, диски — всё как при хозяине. Полки трогать можно, смотреть — нужно.',
-          'Телеящик у аркады подключён к Famicom ещё с прошлого века. Хозяин играл в сочельник каждый год — теперь экран живёт сам по себе.',
+          'Телеящик в углу подключён к Famicom ещё с прошлого века. Хозяин играл в сочельник каждый год — теперь экран живёт сам по себе.',
           'А аркада у стены — «Davina\'s Quest», единственный экземпляр. Хозяин говорил: однажды в сочельник придёт игрок. Вы, случайно, не…?']},
   );
 }
@@ -6914,6 +6914,42 @@ function shopPoster(w,h,draw){
   const t=new THREE.CanvasTexture(cv); t.magFilter=THREE.NearestFilter;
   return new THREE.Mesh(new THREE.PlaneGeometry(w,h), new THREE.MeshBasicMaterial({map:t}));
 }
+// v50.1: ЖИВОЙ ЭКРАН «Davina Quest» — общий генератор анимации (звёзды,
+// платформы, прыгающий герой, враг, счёт). Используется и CRT-телевизором,
+// и аркадным автоматом: у автомата экран больше не пустой.
+function makeGameScreenTex(){
+  const cv=document.createElement('canvas'); cv.width=128; cv.height=96;
+  const g2=cv.getContext('2d');
+  const tex=new THREE.CanvasTexture(cv); tex.magFilter=THREE.NearestFilter;
+  const stars=[]; for(let i=0;i<26;i++) stars.push([Math.random()*128,Math.random()*58,Math.random()*1.5+0.5]);
+  const grounds=[]; for(let i=0;i<20;i++) grounds.push(Math.random()<0.15?2:(Math.random()<0.5?1:0));
+  let acc=0, t=0;
+  G.movers.push({update(dt){
+    acc+=dt; t+=dt;
+    if(acc<0.12) return; acc=0;
+    g2.fillStyle='#0b0e1c'; g2.fillRect(0,0,128,96);
+    for(const s of stars){ s[0]-=s[2]; if(s[0]<0){s[0]=128; s[1]=Math.random()*58;}
+      g2.fillStyle='#cfd8ff'; g2.fillRect(s[0]|0,s[1]|0,2,2); }
+    const off=(t*26)|0;
+    for(let i=0;i<16;i++){
+      const gt=grounds[(i+off)%20];
+      g2.fillStyle=gt===2?'#0b0e1c':(gt===1?'#3f8f3f':'#7a4e2a');
+      g2.fillRect(i*8,72,8,8);
+      if(gt!==2){ g2.fillStyle='#241a10'; g2.fillRect(i*8,80,8,16); }
+    }
+    const ph=(t%1.5)/1.5, jy=ph<0.5? Math.sin(ph*2*Math.PI)*14 : 0;
+    g2.fillStyle='#241a10'; g2.fillRect(24,(72-jy)|0,8,8);
+    g2.fillStyle='#ffd479'; g2.fillRect(24,(64-jy)|0,8,8);
+    g2.fillStyle='#e85a8a'; g2.fillRect(24,(64-jy)|0,8,3);
+    const ex=128-((t*30)%150);
+    g2.fillStyle='#b85446'; g2.fillRect(ex|0,64,7,7);
+    g2.fillStyle='#e8ecf2'; g2.font='8px monospace';
+    g2.fillText('SCORE',4,10); g2.fillText('198812',4,20);
+    g2.fillText('DAVINA QUEST',60,10);
+    tex.needsUpdate=true;
+  }});
+  return tex;
+}
 // CRT-телевизор в углу: тумба, корпус, экран с ИДУЩЕЙ игрой (CanvasTexture,
 // redraw каждые ~0.12 c), антенна, Famicom на нижней полке, пады, провода
 function makeCRT(x,z,ry){
@@ -6924,9 +6960,7 @@ function makeCRT(x,z,ry){
   const body=new THREE.Mesh(new THREE.BoxGeometry(0.58,0.46,0.5),
     new THREE.MeshLambertMaterial({color:0x35322e}));
   body.position.y=0.78; body.castShadow=true; grp.add(body);
-  const cv=document.createElement('canvas'); cv.width=128; cv.height=96;
-  const g2=cv.getContext('2d');
-  const tex=new THREE.CanvasTexture(cv); tex.magFilter=THREE.NearestFilter;
+  const tex=makeGameScreenTex();
   const screen=new THREE.Mesh(new THREE.PlaneGeometry(0.43,0.32),
     new THREE.MeshBasicMaterial({map:tex}));
   screen.position.set(-0.05,0.80,0.253); grp.add(screen);
@@ -6956,34 +6990,6 @@ function makeCRT(x,z,ry){
   wire.position.set(0,0.028,0.26); grp.add(wire);
   grp.position.set(x,0,z); grp.rotation.y=ry||0;
   G.scene.add(grp);
-  // «идущая игра»: звёзды, платформы-земля, прыгающий герой, враг, счёт
-  const stars=[]; for(let i=0;i<26;i++) stars.push([Math.random()*128,Math.random()*58,Math.random()*1.5+0.5]);
-  const grounds=[]; for(let i=0;i<20;i++) grounds.push(Math.random()<0.15?2:(Math.random()<0.5?1:0));
-  let acc=0, t=0;
-  G.movers.push({update(dt){
-    acc+=dt; t+=dt;
-    if(acc<0.12) return; acc=0;
-    g2.fillStyle='#0b0e1c'; g2.fillRect(0,0,128,96);
-    for(const s of stars){ s[0]-=s[2]; if(s[0]<0){s[0]=128; s[1]=Math.random()*58;}
-      g2.fillStyle='#cfd8ff'; g2.fillRect(s[0]|0,s[1]|0,2,2); }
-    const off=(t*26)|0;
-    for(let i=0;i<16;i++){
-      const gt=grounds[(i+off)%20];
-      g2.fillStyle=gt===2?'#0b0e1c':(gt===1?'#3f8f3f':'#7a4e2a');
-      g2.fillRect(i*8,72,8,8);
-      if(gt!==2){ g2.fillStyle='#241a10'; g2.fillRect(i*8,80,8,16); }
-    }
-    const ph=(t%1.5)/1.5, jy=ph<0.5? Math.sin(ph*2*Math.PI)*14 : 0;
-    g2.fillStyle='#241a10'; g2.fillRect(24,(72-jy)|0,8,8);
-    g2.fillStyle='#ffd479'; g2.fillRect(24,(64-jy)|0,8,8);
-    g2.fillStyle='#e85a8a'; g2.fillRect(24,(64-jy)|0,8,3);
-    const ex=128-((t*30)%150);
-    g2.fillStyle='#b85446'; g2.fillRect(ex|0,64,7,7);
-    g2.fillStyle='#e8ecf2'; g2.font='8px monospace';
-    g2.fillText('SCORE',4,10); g2.fillText('198812',4,20);
-    g2.fillText('DAVINA QUEST',60,10);
-    tex.needsUpdate=true;
-  }});
 }
 // ---------- v44: постройка лавки-помещения ----------
 function makeShop(){
@@ -7079,21 +7085,11 @@ function makeShop(){
   const reg=new THREE.Mesh(new THREE.BoxGeometry(0.3,0.22,0.26),
     new THREE.MeshLambertMaterial({color:0x554a3e}));
   reg.position.set(36.3,1.12,-185.35); reg.castShadow=true; G.scene.add(reg);
-  // v50: CRT-телевизор и плакат «Davina's Quest» — РЯДОМ с аркадным
-  // автоматом (западная стена), а не в противоположном углу
-  makeCRT(30.95,-187.5,Math.PI/2);
-  // плакаты
-  const p1=shopPoster(0.62,0.78,g2=>{
-    g2.fillStyle='#101426'; g2.fillRect(0,0,128,160);
-    g2.fillStyle='#3f8f3f';
-    for(let i=0;i<6;i++) g2.fillRect(10+i*18,120-i*10,16,i*10+8);
-    g2.fillStyle='#ffd479'; g2.fillRect(64,26,6,6); g2.fillRect(60,32,14,4);
-    g2.fillStyle='#e8ecf2'; g2.font='10px monospace';
-    g2.fillText('DAVINA',30,60); g2.fillText('QUEST',34,74);
-    g2.fillStyle='#c23a3a'; g2.fillText('1988',48,92);
-    g2.fillStyle='#caa96a'; g2.font='8px monospace'; g2.fillText('¥ 5 800',44,146);
-  });
-  p1.position.set(30.03,2.5,-187.5); p1.rotation.y=Math.PI/2; G.scene.add(p1);
+  // v50.1: телевизор вернулся в СВ-угол («телеящик вон в том углу» — призрак),
+  // плакат-«экран» p1 со стены снят (путал с экраном игры), а у аркадного
+  // автомата теперь ЖИВОЙ экран с идущей игрой (makeCabinet)
+  makeCRT(37.5,-188.9,-Math.PI/2);
+  // плакат на задней стене
   const p2=shopPoster(0.62,0.78,g2=>{
     g2.fillStyle='#1c1410'; g2.fillRect(0,0,128,160);
     g2.strokeStyle='#caa96a'; g2.strokeRect(4,4,120,152);
@@ -7116,7 +7112,7 @@ function makeShop(){
     new THREE.MeshBasicMaterial({color:0xffe4b0}));
   bulb.position.set(34,3.46,-186.2); G.scene.add(bulb);
   const lampTV=new THREE.PointLight(0x9fc4ff,0.55,5,1.8);
-  lampTV.position.set(31.6,2.0,-187.5); G.scene.add(lampTV);
+  lampTV.position.set(37.4,2.0,-188.9); G.scene.add(lampTV);
   const lampCab=new THREE.PointLight(0xffd9a0,0.8,9,1.7);
   lampCab.position.set(31.1,2.55,-188.55); G.scene.add(lampCab);
   const lampDoor=new THREE.PointLight(0xffd9a0,0.8,10,1.7);
@@ -7137,7 +7133,7 @@ function makeShop(){
   addCollider(37.58,-188.12,38.02,-184.48,2.4);
   addCollider(29.99,-187.92,30.41,-185.08,2.4);
   addCollider(35.03,-185.65,36.77,-184.95,1.05);
-  addCollider(30.62,-187.99,31.28,-187.01,1.1);
+  addCollider(37.19,-189.4,37.81,-188.4,1.1);
   addCollider(30.63,-188.91,31.27,-188.19,1.6);
   // снегу нельзя падать внутрь комнаты (купл roofY): updateSnow перехватит
   G.shopRect={x0:SHOP_X0,x1:SHOP_X1,z0:SHOP_ZB,z1:SHOP_ZF,roofY:SHOP_H+0.3};
@@ -7150,9 +7146,14 @@ function makeCabinet(){
   const body=new THREE.Mesh(new THREE.BoxGeometry(0.62,1.55,0.68),
     new THREE.MeshLambertMaterial({color:0x2a2f3a}));
   body.position.y=0.775; body.castShadow=true; grp.add(body);
+  // v50.1: экран автомата ЖИВОЙ — на нём идёт «Davina Quest» (своя анимация),
+  // а не пустая заливка; экран чуть утоплен и обрамлён рамкой
+  const frame=new THREE.Mesh(new THREE.BoxGeometry(0.52,0.41,0.04),
+    new THREE.MeshLambertMaterial({color:0x14171e}));
+  frame.position.set(0,1.12,0.33); grp.add(frame);
   const screen=new THREE.Mesh(new THREE.PlaneGeometry(0.44,0.33),
-    new THREE.MeshBasicMaterial({color:0x9fd8ff}));
-  screen.position.set(0,1.12,0.35); grp.add(screen);
+    new THREE.MeshBasicMaterial({map:makeGameScreenTex()}));
+  screen.position.set(0,1.12,0.351); grp.add(screen);
   const deck=new THREE.Mesh(new THREE.BoxGeometry(0.5,0.1,0.3),
     new THREE.MeshLambertMaterial({color:0x3a4050}));
   deck.position.set(0,0.86,0.28); grp.add(deck);
@@ -7174,7 +7175,7 @@ function spawnGhost(){
     'Маруяма. Лавка моя — «Маруяма и Куроганэ». Куроганэ — напарник мой, Куросава… долгая история. Всё на полках: приставки, картриджи, диски.',
     'Говорят, я был красавцем в эпоху Сёва. Аритмия и налоги доконали всех, кроме осанки. Смотри — спина прямая: умер, и то красиво.',
     'У самой стены — «Davina\'s Quest», 1988 год. Ни одна душа не сыграла. Экран зажигается без розетки — она ждала тебя, не меня.',
-    'А телеящик рядом с аркадой я сам приволок в 89-м — и он до сих пор играет. Сыграй и загадай своё, дорогое. Снег идёт — значит, я рядом.'
+    'А телеящик вон в том углу я сам приволок в 89-м — и он до сих пор играет. Сыграй и загадай своё, дорогое. Снег идёт — значит, я рядом.'
   ], v);
   if(!w) return;   // модель ещё не загрузилась — призрак подставится при следующем входе
   w.obj.traverse(o=>{ if(o.material){ const ms=Array.isArray(o.material)?o.material:[o.material];
