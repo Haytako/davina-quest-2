@@ -535,7 +535,12 @@ function cloneSkinned(src){
 function loadPersonas(done){
   // v45: фабрика персонажей — процедурные м/ж модели на скелете Давины
   // (та же rest-поза и имена костей -> proc-анимация/тинты/аттачменты работают)
-  const PERSONA_KEYS=['davina','npc_tatsumi','npc_gaku','npc_saori'];
+  // v46: + 6 новых фабричных персонажей — призрак Маруямы, клерк Томо,
+  // Мина, Дзюн и дети Цуба/Мио: NPC больше НЕ клоны Давины, у каждого своё
+  // тело/причёска/одежда (купол-«скальп» в файле — без лысых макушек)
+  const PERSONA_KEYS=['davina','npc_tatsumi','npc_gaku','npc_saori',
+                      'npc_maruyama','npc_tomo','npc_mina','npc_jun',
+                      'npc_tsuba','npc_mio'];
   const names=PERSONA_KEYS.filter(k=>DQ_ASSETS[k]);
   let left=names.length;
   G.personas={}; G.personaAnims={};

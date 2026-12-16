@@ -4534,6 +4534,7 @@ function tick(dt){
   if(G.mixer) G.mixer.update(dt);
   for(const w of G.walkers) w.update(dt);
   for(const m of G.movers) m.update(dt);
+  if(window.DQ_SFX) DQ_SFX.update(dt);
   G.renderer.render(G.scene, G.camera);
   G.stats.draw=G.renderer.info.render.calls;
   G.stats.tris=G.renderer.info.render.triangles;
@@ -4544,11 +4545,70 @@ function animate(){
   tick(Math.min(0.05, G.clock.getDelta()));
 }
 
+// ---------- v48: ЗВУКОВОЙ СЛОЙ (WebAudio, процедурный — без ассетов) ----------
+// Поезд: замкнутый шум через bandpass, громкость по дистанции до состава
+// (G.trainX выставляет makeTrain в city.js). Бубенцы колядовщиков и «кто-то
+// рядом» — короткие процедурные пинги. Старт — по первому клику (autoplay).
+const DQ_SFX=(function(){
+  let ctx=null, master=null, trainG=null, trainF=null, ready=false;
+  function ensure(){
+    if(ready) return;
+    const AC=window.AudioContext||window.webkitAudioContext;
+    if(!AC) return;
+    ctx=new AC();
+    master=ctx.createGain(); master.gain.value=0.42; master.connect(ctx.destination);
+    // шумовой буфер (коричневый шум — низкий гул)
+    const len=ctx.sampleRate*2, buf=ctx.createBuffer(1,len,ctx.sampleRate);
+    const d=buf.getChannelData(0); let last=0;
+    for(let i=0;i<len;i++){ const w=Math.random()*2-1; last=(last+0.02*w)/1.02; d[i]=last*3.2; }
+    // поезд: шум -> bandpass -> gain
+    const src=ctx.createBufferSource(); src.buffer=buf; src.loop=true;
+    trainF=ctx.createBiquadFilter(); trainF.type='bandpass';
+    trainF.frequency.value=120; trainF.Q.value=0.8;
+    trainG=ctx.createGain(); trainG.gain.value=0;
+    src.connect(trainF); trainF.connect(trainG); trainG.connect(master);
+    src.start();
+    ready=true;
+  }
+  function ping(freq, vol, dur, when){
+    if(!ready) return;
+    const o=ctx.createOscillator(), g=ctx.createGain();
+    o.type='sine'; o.frequency.value=freq;
+    g.gain.setValueAtTime(vol, ctx.currentTime+when);
+    g.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime+when+dur);
+    o.connect(g); g.connect(master);
+    o.start(ctx.currentTime+when); o.stop(ctx.currentTime+when+dur+0.05);
+  }
+  const PENTA=[659,784,880,988,1175];
+  return {
+    ensure,
+    resume(){ if(ctx&&ctx.state==='suspended') ctx.resume(); },
+    bells(){ // бубенцы колядовщиков: россыпь высоких пингов
+      for(let i=0;i<7;i++) ping(PENTA[Math.floor(Math.random()*PENTA.length)],
+        0.05+Math.random()*0.05, 0.5+Math.random()*0.3, i*0.09+Math.random()*0.05);
+    },
+    chime(){ ping(880,0.10,1.2,0); ping(1320,0.06,1.0,0.12); },
+    update(dt){
+      if(!ready||!trainG) return;
+      if(ctx.state==='suspended') return;
+      // поезд: гул по дистанции (состав на z≈-206, едет по x)
+      if(typeof G.trainX==='number'){
+        const dx=G.trainX-G.player.pos.x, dz=(G.player.pos.z+206);
+        const dist=Math.hypot(dx,dz*0.8);
+        const v=Math.max(0, 1-dist/110);
+        trainG.gain.value=v*v*0.30;
+        trainF.frequency.value=110+Math.abs(dx)*0.15;
+      }
+    }
+  };
+})();
+
 // ---------- старт/пауза ----------
 function startGame(){
   document.getElementById('overlay').style.display='none';
   document.getElementById('hint').style.display='block';
   document.body.requestPointerLock && document.body.requestPointerLock();
+  if(window.DQ_SFX){ DQ_SFX.ensure(); DQ_SFX.resume(); }
   const b=document.getElementById('banner');
   b.style.opacity=1;
   clearTimeout(G._bt); G._bt=setTimeout(()=>{ b.style.opacity=0; }, 5200);
@@ -5881,6 +5941,7 @@ function makeTrain(z){
     if(state.x>340){ state.x=340; state.dir=-1; state.pause=6; }
     if(state.x<-340){ state.x=-340; state.dir=1; state.pause=6; }
     grp.position.x=state.x;
+    G.trainX=state.x;   // v48: позиция состава для звукового слоя (DQ_SFX)
   }});
 }
 
@@ -6109,15 +6170,25 @@ function makePerson(key, name, path, speed, dialog, v){
     proc.update(1/60,{moving:false,run:false,onGround:true,vy:0});
   }
   const w={ obj, proc, path, idx:Math.min(1,path.length-1), speed:speed||1.1, wait:0, t:Math.random()*10, name, dialog,
-            moving:false, hover:(v&&v.hover)?1:0 };
+            moving:false, hover:(v&&v.hover)?1:0,
+            // v48: зеваки — у витрины разворачиваются к «lookAt» и стоят дольше
+            lookAt:(v&&v.lookAt)?v.lookAt.slice(0):null,
+            pauseMin:(v&&v.pause)?v.pause[0]:0.6, pauseMax:(v&&v.pause)?v.pause[1]:2.4 };
   w.update=(dt)=>{
     w.t+=dt;
     const target=w.path[w.idx];
     const dx=target[0]-w.obj.position.x, dz=target[1]-w.obj.position.z;
     const d=Math.hypot(dx,dz);
     w.moving=false;
-    if(w.wait>0){ w.wait-=dt; }
-    else if(d<0.35){ w.idx=(w.idx+1)%w.path.length; w.wait=0.6+Math.random()*1.8; }
+    if(w.wait>0){ w.wait-=dt;
+      if(w.lookAt){
+        const ty=Math.atan2(w.lookAt[0]-w.obj.position.x, w.lookAt[1]-w.obj.position.z);
+        let dy=ty-w.obj.rotation.y; dy=Math.atan2(Math.sin(dy),Math.cos(dy));
+        w.obj.rotation.y+=dy*Math.min(1,dt*3);
+      }
+    }
+    else if(d<0.35){ w.idx=(w.idx+1)%w.path.length;
+      w.wait=w.pauseMin+Math.random()*(w.pauseMax-w.pauseMin); }
     else {
       const step=Math.min(d, w.speed*dt);
       w.obj.position.x+=dx/d*step;
@@ -7137,6 +7208,7 @@ function initQuest(){
   G.sparks=G.sparks||[];
   questHUD();
   makeShop();
+  buildShopShell();   // v48: лавка — как магазин ВНУТРИ здания (3 этажа над ней)
   makeCabinet();
   for(const [x,z] of SPARK_POS) G.sparks.push(makeSpark(x,z,false));
   G.quest.sparksTotal=G.sparks.length;
@@ -7152,6 +7224,430 @@ function initQuest(){
   G.quest.init=true;
 }
 
+// ============================================================
+// v48 ОЖИВЛЕНИЕ АКИХАБАРЫ: транспорт, зеваки, колядовщики,
+// коты/голуби/ворон, пар, городской реквизит, лавка в здании.
+// ============================================================
+// палитра волос (копия локальных констант buildCity — тут свой скоуп)
+const HAIR_BROWN=0xB98E5F, HAIR_DARK=0x5A5464, HAIR_BLOND=0xE0D29C,
+      HAIR_SILVER=0xB9BCC2, HAIR_RUST=0x99552E, HAIR_COAL=0x1D1D22,
+      HAIR_MOCHA=0x4A3426, HAIR_WALNUT=0x7A5230, HAIR_CARAMEL=0x9C6A3E;
+
+// ---------- процедуры: машина на петле ----------
+function makeCarMesh(kind){
+  const col = kind==='taxi'?0xd9a410 : kind==='van'?0x8a94a0 :
+              [0xc8ccd4,0x5a78a8,0x7a8a6a,0xb0b6c0][Math.floor(Math.random()*4)];
+  const grp=new THREE.Group();
+  const body=new THREE.Mesh(new THREE.BoxGeometry(1.72,0.52,3.9),
+    new THREE.MeshLambertMaterial({color:col}));
+  body.position.y=0.62; body.castShadow=true; grp.add(body);
+  const cab=new THREE.Mesh(new THREE.BoxGeometry(1.58,0.5,1.9),
+    new THREE.MeshLambertMaterial({color:0x2b3642}));
+  cab.position.set(0,1.1,kind==='van'?0.45:-0.15); cab.castShadow=true; grp.add(cab);
+  const wg=new THREE.CylinderGeometry(0.32,0.32,0.22,10); wg.rotateZ(Math.PI/2);
+  const wm=new THREE.MeshLambertMaterial({color:0x1c1e22});
+  for(const [wx,wz] of [[-0.82,1.25],[0.82,1.25],[-0.82,-1.25],[0.82,-1.25]]){
+    const wh=new THREE.Mesh(wg,wm); wh.position.set(wx,0.32,wz); grp.add(wh);
+  }
+  const hm=new THREE.MeshBasicMaterial({color:0xffe9b8});
+  const tm=new THREE.MeshBasicMaterial({color:0xd23a2a});
+  for(const sx of [-0.55,0.55]){
+    const h=new THREE.Mesh(new THREE.BoxGeometry(0.28,0.12,0.06),hm);
+    h.position.set(sx,0.62,1.96); grp.add(h);
+    const t=new THREE.Mesh(new THREE.BoxGeometry(0.28,0.12,0.06),tm);
+    t.position.set(sx,0.62,-1.96); grp.add(t);
+  }
+  if(kind==='taxi'){
+    const sign=new THREE.Mesh(new THREE.BoxGeometry(0.5,0.16,0.2),
+      new THREE.MeshBasicMaterial({color:0xe8e2c8}));
+    sign.position.set(0,1.42,-0.15); grp.add(sign);
+  }
+  return grp;
+}
+// левостороннее движение: на юг (+z) — восточная полоса x=+5.6, на север — x=-5.6
+function makeTraffic(){
+  const Z0=-145, Z1=245;
+  const spec=[
+    {x:5.6,  dir:1,  z:30,  spd:10.5, kind:'car'},
+    {x:5.6,  dir:1,  z:170, spd:9.0,  kind:'van'},
+    {x:-5.6, dir:-1, z:100, spd:11.0, kind:'car'},
+    {x:-5.6, dir:-1, z:-20, spd:8.5,  kind:'car'},
+    // такси у бордюра площади: подъезжает к станции, стоит, уезжает на юг
+    {x:8.2,  dir:1,  z:-150, spd:7.5, kind:'taxi', stopAt:-122, stopFor:6},
+  ];
+  for(const s of spec){
+    const grp=makeCarMesh(s.kind);
+    grp.position.set(s.x, 0.02, s.z);
+    grp.rotation.y = s.dir>0 ? 0 : Math.PI;
+    G.scene.add(grp);
+    const st={z:s.z, stop:0, didStop:false};
+    G.movers.push({update(dt){
+      if(st.stop>0){ st.stop-=dt; return; }
+      st.z += s.dir*s.spd*dt;
+      // такси: остановка у площади станции — ОДИН раз за круг
+      if(s.stopAt!==undefined && !st.didStop && s.dir>0 && st.z>s.stopAt){
+        st.didStop=true; st.stop=s.stopFor; grp.position.z=st.z=s.stopAt;
+      }
+      if(st.z>Z1){ st.z=Z0; st.didStop=false; }
+      if(st.z<Z0){ st.z=Z1; st.didStop=false; }
+      grp.position.z=st.z;
+    }});
+  }
+}
+
+// ---------- зеваки у витрин + парочки + мейд-кафе + турист ----------
+function addCrowdSpecs(){
+  peopleSpecs.push(
+    // отаку у витрин Радио Кайкан: стоят, разглядывают (lookAt на фасад)
+    {k:'npc_tatsumi', n:'Отаку Син', path:[[16.2,-118],[16.2,-102]], spd:0.55,
+     v:{h:1.70, male:1, cap:0x3A3430, style:'buzz', hs:{t3:0.75}, hsBackOff:1, noStrings:1,
+        lookAt:[-26,-110], pause:[2.5,4.5],
+        tints:[['HAIR',HAIR_COAL],['Tops_01_CLOTH',0x8A6A9A],['Bottoms_01_CLOTH',0x4A4A56],
+               ['SKIN',0xE2C0A8]]},
+     dlg:'Там, в витрине — лимитка с первого сезона. Завтра поднимут цену в два раза. Всё, беру.'},
+    {k:'npc_saori', n:'Кейко', path:[[-16.2,-44],[-16.2,-56]], spd:0.5,
+     v:{h:1.52, cap:null, dress:1, style:'twin', muffs:0xE8D8EE,
+        lookAt:[-20,-50], pause:[3,5],
+        tints:[['HAIR',0x7A5A8A],['Onepiece',0xE8C8D8],['Bottoms_01_CLOTH',0x8A8A9A],
+               ['SKIN',0xEAD6C6]]},
+     dlg:'Фигурки из «Полярной звезды» вышли на прошлой неделе. Кот у них настоящий… то есть плюшевый. Хочу.'},
+    // турист: фотографирует Radio Kaikan (телефон в руке не рисуем — жест в диалоге)
+    {k:'npc_gaku', n:'Турист Дэн', path:[[10.5,-126],[13.5,-128]], spd:0.4,
+     v:{h:1.72, male:1, cap:null, style:'short', hs:{t3:0.8}, hsBackOff:1, noStrings:1,
+        lookAt:[-26,-136], pause:[4,7],
+        tints:[['HAIR',HAIR_MOCHA],['Tops_01_CLOTH',0xC05A3A],['Bottoms_01_CLOTH',0x5A5A66],
+               ['SKIN',0xE8C8B0]]},
+     dlg:'Простите… это и есть легендарный Радио Кайкан? Один кадр. Ещё один. Ладно, двадцать кадров.'},
+    // парочка на сочельник — идут рядом к ёлке у станции
+    {k:'npc_tatsumi', n:'Хироси', path:[[-14.3,8],[-14.3,44]], spd:0.8,
+     v:{h:1.71, male:1, cap:null, style:'short', hs:{t3:0.8}, hsBackOff:1, noStrings:1,
+        pause:[1.5,3],
+        tints:[['HAIR',HAIR_DARK],['Tops_01_CLOTH',0x4A6A5A],['Bottoms_01_CLOTH',0x3A3A44],
+               ['SKIN',0xE2C0A8]]},
+     dlg:null},
+    {k:'npc_saori', n:'Ай', path:[[-14.9,8],[-14.9,44]], spd:0.8,
+     v:{h:1.54, cap:null, dress:1, style:'long', hs:{t1:1.04,t2:1.08,t3:1.30},
+        scarf:0xC25A6A, pause:[1.5,3],
+        tints:[['HAIR',HAIR_RUST],['Onepiece',0xE8B8C0],['Bottoms_01_CLOTH',0x6A7898],
+               ['SKIN',0xEAD2C2]]},
+     dlg:'Сочельник в Токио — это как Рождество и свидание в одном. Курицу заказали? Мне KFC!'},
+    // мейд-кафе раздаёт флаеры у станции (контраст к инди-студии Масато из П-2)
+    {k:'npc_saori', n:'Мэй из «Неко Няна»', path:[[-8,-156],[-8,-166]], spd:0.35,
+     v:{h:1.50, cap:0x2A2A34, dress:1, style:'twin', muffs:0xE8E8F0,
+        lookAt:[0,-186], pause:[2,4],
+        tints:[['HAIR',HAIR_BLOND],['Onepiece',0x2A2A34],['Bottoms_01_CLOTH',0x3A3A44],
+               ['SKIN',0xEAD6C6],['FaceMouth',0xC26A7A]]},
+     dlg:'Мяу-привет! «Неко Няна» — у самой станции, омулет с котиком, мастер нарисует ваш заказ кетчупом. Сегодня — сочельник-се!'},
+  );
+}
+
+// ---------- колядовщики: четверо у переулка у лавки (сцена П-3) ----------
+const CAROLER_POS=[24.4,-167.2];
+function addCarolers(){
+  const base=[
+    {k:'npc_tsuba', n:'Аки',  h:1.18, cap:0x8A3A2E, off:[-0.6,0.4]},
+    {k:'npc_mio',   n:'Саки', h:1.14, cap:0x2E5A3E, off:[-0.2,1.0]},
+    {k:'npc_tsuba', n:'Рэн',  h:1.22, cap:0x3A4A6E, off:[0.5,0.3]},
+    {k:'npc_mio',   n:'Юта',  h:1.20, cap:0x6E3A4A, off:[1.0,0.9]},
+  ];
+  const dlg=[
+    '«В зале снежок, в лавке — огонёк…» — поют вразнобой, тянут друг друга за рукава.',
+    'Куроганэ-сан обещал монетки, если споём ХОРОШО. А плохо мы не умеем!',
+    'У Саки в кармане бубенцы, у Аки — флейта из камня. Говорят, он из амулета.'
+  ];
+  for(const c of base){
+    const px=CAROLER_POS[0]+c.off[0], pz=CAROLER_POS[1]+c.off[1];
+    peopleSpecs.push({k:c.k, n:c.n, path:[[px,pz],[px+0.14,pz+0.1],[px,pz]], spd:0.14,
+      v:{h:c.h, cap:c.cap, scarf:0xD8A24A,
+         tints:c.k==='npc_mio'
+           ?[['HAIR',HAIR_CARAMEL],['Onepiece',0xB88BC2],['Bottoms_01_CLOTH',0x5E4456],['SKIN',0xEAD2C2]]
+           :[['HAIR',HAIR_WALNUT],['Tops_01_CLOTH',0xC87A3A],['Bottoms_01_CLOTH',0x3A4160],['SKIN',0xE4C4AA]]},
+      dlg:dlg});
+  }
+  // бубенцы: раз в 6-12 с, если игрок рядом (DQ_SFX.bells в core.js)
+  const st={next:4};
+  G.movers.push({update(dt){
+    st.next-=dt;
+    if(st.next>0) return;
+    const px=G.player.pos;
+    const dx=px.x-CAROLER_POS[0], dz=px.z-CAROLER_POS[1];
+    if(dx*dx+dz*dz<11*11 && window.DQ_SFX){ DQ_SFX.bells(); st.next=6+Math.random()*6; }
+    else st.next=1.5;
+  }});
+}
+
+// ---------- коты ----------
+function makeCat(x,z,y,ry,col){
+  const grp=new THREE.Group();
+  const bm=new THREE.MeshLambertMaterial({color:col});
+  const body=new THREE.Mesh(new THREE.SphereGeometry(0.12,10,8), bm);
+  body.scale.set(0.85,0.72,1.35); body.position.y=0.115; body.castShadow=true; grp.add(body);
+  const head=new THREE.Mesh(new THREE.SphereGeometry(0.075,10,8), bm);
+  head.position.set(0,0.22,0.16); grp.add(head);
+  for(const sx of [-0.04,0.04]){
+    const ear=new THREE.Mesh(new THREE.ConeGeometry(0.026,0.05,6), bm);
+    ear.position.set(sx,0.30,0.16); grp.add(ear);
+  }
+  for(const sx of [-0.03,0.03]){
+    const eye=new THREE.Mesh(new THREE.SphereGeometry(0.011,6,6),
+      new THREE.MeshBasicMaterial({color:0x9adf6a}));
+    eye.position.set(sx,0.225,0.225); grp.add(eye);
+  }
+  const tail=new THREE.Mesh(new THREE.CylinderGeometry(0.018,0.024,0.26,6), bm);
+  tail.position.set(0,0.15,-0.24); tail.rotation.x=0.9; grp.add(tail);
+  grp.position.set(x,y,z); grp.rotation.y=ry;
+  G.scene.add(grp);
+  let t0=Math.random()*10;
+  G.movers.push({update(dt){
+    const t=(t0+=dt);
+    tail.rotation.z=Math.sin(t*1.7)*0.4;
+    head.rotation.y=Math.sin(t*0.33)*0.7;
+  }});
+  return grp;
+}
+function addCats(){
+  makeCat(-16.35,-124.1, 0.66, 2.2, 0x4A4A50);   // на скамейке Чуо-дори
+  makeCat(-16.45,152.7, 2.02, -1.4, 0xE8E2D4);   // на автомате (тёплый верх)
+  makeCat(34.7,-175.3, 0.02, 2.6, 0x8A6A4A);     // у двери лавки Маруямы
+  makeCat(24.4,-171.6, 0.38, 0.4, 0x3A3E44);     // на коробках в переулке
+}
+
+// ---------- голуби у станции (клюют, взлетают от игрока) ----------
+function makePigeon(x,z){
+  const grp=new THREE.Group();
+  const bm=new THREE.MeshLambertMaterial({color:0x8a9099});
+  const body=new THREE.Mesh(new THREE.SphereGeometry(0.055,8,7), bm);
+  body.scale.set(0.8,0.9,1.25); body.position.y=0.075; grp.add(body);
+  const head=new THREE.Mesh(new THREE.SphereGeometry(0.032,8,7), bm);
+  head.position.set(0,0.155,0.06); grp.add(head);
+  const beak=new THREE.Mesh(new THREE.ConeGeometry(0.011,0.03,5),
+    new THREE.MeshLambertMaterial({color:0x4a4238}));
+  beak.rotation.x=Math.PI/2; beak.position.set(0,0.155,0.098); grp.add(beak);
+  grp.position.set(x,0,z); grp.rotation.y=Math.random()*6.28;
+  G.scene.add(grp);
+  const st={t:Math.random()*10, t0:0, mode:'peck', orig:[x,z], dir:[1,0]};
+  G.movers.push({update(dt){
+    st.t+=dt;
+    const px=G.player.pos;
+    if(st.mode==='peck'){
+      head.position.y=0.155+Math.max(0,Math.sin(st.t*3.1))*0.05;
+      if(px){
+        const dx=px.x-grp.position.x, dz=px.z-grp.position.z;
+        if(dx*dx+dz*dz<3.4*3.4){
+          st.mode='fly'; st.t0=st.t;
+          const l=Math.hypot(dx,dz)||1;
+          st.dir=[dx/l, dz/l];
+          st.start=[grp.position.x, grp.position.z];
+          grp.rotation.y=Math.atan2(st.dir[0], st.dir[1]);
+        }
+      }
+    } else if(st.mode==='fly'){
+      const k=Math.min(1,(st.t-st.t0)/1.4);
+      grp.position.x=st.start[0]+st.dir[0]*8*k;
+      grp.position.z=st.start[1]+st.dir[1]*8*k;
+      grp.position.y=Math.sin(k*Math.PI)*2.0;
+      if(k>=1){ st.mode='walk'; grp.position.y=0; }
+    } else { // 'walk': не спеша возвращается на своё место у станции
+      const dx=st.orig[0]-grp.position.x, dz=st.orig[1]-grp.position.z;
+      const d=Math.hypot(dx,dz);
+      if(d<0.15){ st.mode='peck'; grp.rotation.y=Math.random()*6.28; }
+      else {
+        grp.position.x+=dx/d*0.55*dt; grp.position.z+=dz/d*0.55*dt;
+        grp.rotation.y=Math.atan2(dx,dz);
+        head.position.y=0.155;
+      }
+    }
+  }});
+}
+function addPigeons(){
+  const spots=[[2,-158],[-3,-161],[5,-163],[-6,-156],[0,-153],[-2.5,-166]];
+  for(const [x,z] of spots) makePigeon(x,z);
+}
+
+// ---------- ворон на проводах у фонаря ----------
+function makeCrow(x,y,z){
+  const grp=new THREE.Group();
+  const bm=new THREE.MeshLambertMaterial({color:0x1a1c20});
+  const body=new THREE.Mesh(new THREE.SphereGeometry(0.085,8,7), bm);
+  body.scale.set(0.7,0.9,1.3); body.position.y=0; grp.add(body);
+  const head=new THREE.Mesh(new THREE.SphereGeometry(0.045,8,7), bm);
+  head.position.set(0,0.09,0.08); grp.add(head);
+  const beak=new THREE.Mesh(new THREE.ConeGeometry(0.014,0.045,5),
+    new THREE.MeshLambertMaterial({color:0x4a4a42}));
+  beak.rotation.x=Math.PI/2; beak.position.set(0,0.09,0.13); grp.add(beak);
+  grp.position.set(x,y,z);
+  G.scene.add(grp);
+  let t0=Math.random()*9;
+  G.movers.push({update(dt){
+    const t=(t0+=dt);
+    head.rotation.y=Math.sin(t*0.21)*0.9;
+    grp.rotation.z=Math.sin(t*1.1)*0.02;   // покачивание на проводе
+  }});
+}
+function addCrows(){
+  makeCrow(15.45, 5.86, -104.2);
+  makeCrow(-15.45, 5.86, 78.6);
+}
+
+// ---------- пар из люков/тележек (спрайты, без emissive земли) ----------
+function makeSteamTex(){
+  return canvasTex('steam',64,64,(g,w,h)=>{
+    const gr=g.createRadialGradient(w/2,h/2,2,w/2,h/2,w/2);
+    gr.addColorStop(0,'rgba(240,244,248,0.55)');
+    gr.addColorStop(0.6,'rgba(240,244,248,0.22)');
+    gr.addColorStop(1,'rgba(240,244,248,0)');
+    g.fillStyle=gr; g.fillRect(0,0,w,h);
+  });
+}
+function addSteamEmitters(spots){
+  const tex=makeSteamTex();
+  for(const [x,z,y,rate] of spots){
+    const sprites=[];
+    for(let i=0;i<3;i++){
+      const m=new THREE.SpriteMaterial({map:tex, transparent:true, depthWrite:false, opacity:0});
+      const s=new THREE.Sprite(m);
+      s.position.set(x,y,z); G.scene.add(s);
+      sprites.push({s, m, ph:i/3});
+    }
+    let t0=Math.random()*10;
+    G.movers.push({update(dt){
+      const t=(t0+=dt)*rate;
+      for(const it of sprites){
+        const p=(t+it.ph)%1;
+        it.s.position.set(x+Math.sin((t+it.ph)*5)*0.08, y+p*1.35, z+Math.cos((t+it.ph)*4)*0.06);
+        const sc=0.5+p*0.6;
+        it.s.scale.set(sc,sc,1);
+        it.m.opacity=Math.sin(Math.min(1,p*3)*Math.PI/2)*(1-p)*0.5;
+      }
+    }});
+  }
+}
+// люки на дороге + тележка такояки у переулка лавки
+function addSteam(){
+  addSteamEmitters([[0.5,-96,0.05,0.22],[6.5,18,0.05,0.18],[-6.5,64,0.05,0.2],[8.8,-121,0.05,0.15]]);
+  // тележка такояки: дым + тёплая жаровня (emissive, не освещает улицу)
+  const cart=new THREE.Group();
+  const bodyM=new THREE.Mesh(new THREE.BoxGeometry(1.0,0.85,0.62),
+    new THREE.MeshLambertMaterial({color:0x8a5a3a}));
+  bodyM.position.y=0.62; bodyM.castShadow=true; cart.add(bodyM);
+  const top=new THREE.Mesh(new THREE.BoxGeometry(1.04,0.06,0.66),
+    new THREE.MeshLambertMaterial({color:0x3a3e44}));
+  top.position.y=1.06; cart.add(top);
+  const grill=new THREE.Mesh(new THREE.BoxGeometry(0.7,0.03,0.4),
+    new THREE.MeshBasicMaterial({color:0x5a3822}));
+  grill.position.set(0,1.10,0.05); cart.add(grill);
+  const wheelG=new THREE.CylinderGeometry(0.12,0.12,0.06,8); wheelG.rotateZ(Math.PI/2);
+  for(const sx of [-0.4,0.4]){
+    const wh=new THREE.Mesh(wheelG, M.dark); wh.position.set(sx,0.12,0.28); cart.add(wh);
+  }
+  cart.position.set(28.7,0,-173.1); cart.rotation.y=0.5;
+  G.scene.add(cart);
+  addCollider(28.1,-173.6,29.3,-172.6,1.2);
+  addSteamEmitters([[28.55,-173.0,1.16,0.5],[28.85,-173.2,1.16,0.45]]);
+}
+
+// ---------- реквизит: урны, газета, банка, коробки ----------
+function makeBin(x,z,ry){
+  const grp=new THREE.Group();
+  const bm=new THREE.MeshLambertMaterial({color:0x3e5a44});
+  const body=new THREE.Mesh(new THREE.CylinderGeometry(0.26,0.22,0.78,10), bm);
+  body.position.y=0.39; body.castShadow=true; grp.add(body);
+  const rim=new THREE.Mesh(new THREE.CylinderGeometry(0.28,0.28,0.06,10),
+    new THREE.MeshLambertMaterial({color:0x2c3e33}));
+  rim.position.y=0.78; grp.add(rim);
+  const bag=new THREE.Mesh(new THREE.SphereGeometry(0.15,8,6),
+    new THREE.MeshLambertMaterial({color:0x24262a}));
+  bag.scale.y=0.55; bag.position.y=0.86; grp.add(bag);
+  grp.position.set(x,0,z); grp.rotation.y=ry;
+  G.scene.add(grp);
+  addCollider(x-0.32,z-0.32,x+0.32,z+0.32,1);
+}
+function makeNewspaper(x,y,z,ry){
+  if(!window.NEWS_TEX){
+    window.NEWS_TEX=canvasTex('paper',64,64,(g,w,h)=>{
+      g.fillStyle='#e8e4da'; g.fillRect(0,0,w,h);
+      g.fillStyle='#8a8a86';
+      for(let c=0;c<3;c++) for(let i=0;i<9;i++) g.fillRect(6+c*20, 5+i*6, 15, 2);
+    });
+  }
+  const m=new THREE.Mesh(new THREE.BoxGeometry(0.30,0.008,0.42),
+    new THREE.MeshLambertMaterial({map:window.NEWS_TEX}));
+  m.position.set(x,y+0.004,z); m.rotation.y=ry; m.rotation.z=0.03;
+  m.receiveShadow=true;
+  G.scene.add(m);
+}
+function makeCan(x,z){
+  const m=new THREE.Mesh(new THREE.CylinderGeometry(0.033,0.033,0.09,8),
+    new THREE.MeshLambertMaterial({color:0xb8bcc2}));
+  m.rotation.z=Math.PI/2; m.rotation.y=Math.random()*3;
+  m.position.set(x,0.036,z);
+  G.scene.add(m);
+}
+function makeCardboard(x,z,ry){
+  const bm=new THREE.MeshLambertMaterial({color:0xa8845c});
+  const b1=new THREE.Mesh(new THREE.BoxGeometry(0.52,0.36,0.42), bm);
+  b1.position.set(x,0.18,z); b1.rotation.y=ry; b1.castShadow=true; G.scene.add(b1);
+  const b2=new THREE.Mesh(new THREE.BoxGeometry(0.44,0.30,0.36), bm);
+  b2.position.set(x+0.08,0.51,z-0.04); b2.rotation.y=ry+0.5; b2.castShadow=true; G.scene.add(b2);
+  addCollider(x-0.4,z-0.4,x+0.4,z+0.4,0.7);
+}
+function addStreetProps(){
+  // урны: у автоматов, на площади, у переулка лавки, на Ясукуни
+  makeBin(17.0,61.2,0.4); makeBin(-16.8,151.0,1.2); makeBin(12.0,-159.0,0.2);
+  makeBin(25.6,-172.4,0.7); makeBin(-60.4,-38.4,0.1);
+  // газета: забыта на скамейке и у входа станции; банка мимо урны
+  makeNewspaper(16.35,0.65,-124.0,1.1);
+  makeNewspaper(-16.55,0.47,20.2,2.0);
+  makeNewspaper(2.6,0.07,-176.6,0.4);
+  makeCan(-16.35,150.4); makeCan(16.9,62.1); makeCan(25.2,-171.2);
+  // коробки в переулке у лавки (тёплое место кота)
+  makeCardboard(24.5,-170.6,0.5);
+}
+
+// ---------- лавка — магазин ВНУТРИ здания (не пристройка) ----------
+// Над объёмом лавки достраиваются 3 этажа жилого дома с окнами; вход с улицы
+// сохраняется (дверь на южном фасаде), сбоку — вывеска-лезвие «ретро-игры».
+function buildShopShell(){
+  const fx=facadeTexture('#a8a29a',3,51);
+  const H=10.2, cx=34.05, cz=-178.85;
+  const body=new THREE.Mesh(new THREE.BoxGeometry(8.6,H,7.0),
+    new THREE.MeshLambertMaterial({map:fx.map, emissive:0xffd9a5,
+      emissiveMap:fx.glow, emissiveIntensity:0.85}));
+  body.position.set(cx, 3.3+H/2, cz);
+  body.castShadow=true; body.receiveShadow=true;
+  G.scene.add(body);
+  const cap=new THREE.Mesh(new THREE.BoxGeometry(9.1,0.5,7.5), M.dark);
+  cap.position.set(cx, 3.3+H+0.2, cz); G.scene.add(cap);
+  G.buildingRects.push({x0:cx-4.3,x1:cx+4.3,z0:cz-3.5,z1:cz+3.5,h:3.3+H});
+  // вывеска над входом + навес в красно-белую полоску + лезвие сбоку
+  addBoard(G.scene, 34, 4.3, -175.62, 0, '丸山電気', '#1f3a5c', '#ffffff', 5.2);
+  if(!window.AWNING_TEX){
+    window.AWNING_TEX=canvasTex('awning',128,64,(g,w,h)=>{
+      for(let i=0;i<8;i++){ g.fillStyle=i%2?'#c23a3a':'#e8e2d4'; g.fillRect(i*16,0,16,h); }
+      g.fillStyle='rgba(0,0,0,0.18)'; g.fillRect(0,h-10,w,10);
+    });
+  }
+  const awn=new THREE.Mesh(new THREE.BoxGeometry(5.6,0.08,1.5),
+    new THREE.MeshLambertMaterial({map:window.AWNING_TEX, side:THREE.DoubleSide}));
+  awn.position.set(34,3.02,-176.45);
+  awn.rotation.x=-0.38;
+  G.scene.add(awn);
+  addBlade(G.scene, 38.42, 5.6, -178.2, Math.PI/2, 'レトロ', '#c23a3a', '#ffffff', 4.6, 1.0);
+  G.decorAudit.push({kind:'blade',x:38.42,y:5.6,z:-178.2,ax:'z',w:1.0});
+}
+
+// ---------- сборка оживления ----------
+function buildLiveliness(){
+  makeTraffic();
+  addCrowdSpecs();
+  addCarolers();
+  addCats();
+  addPigeons();
+  addCrows();
+  addSteam();
+  addStreetProps();
+}
+
 // ---------- BOOT ----------
 (function boot(){
   initRenderer();
@@ -7164,6 +7660,7 @@ function initQuest(){
   initPlayer();
   buildCity();
   initQuest();
+  buildLiveliness();
   loadPersonas(()=>{
     // люди добавляются после загрузки моделей
     peopleSpecs.forEach(s=>makePerson(s.k,s.n,s.path,s.spd,s.dlg,s.v));

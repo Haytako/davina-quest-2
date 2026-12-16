@@ -1142,9 +1142,9 @@ function buildCity(){
         HAIR_MOCHA=0x4A3426, HAIR_WALNUT=0x7A5230, HAIR_CARAMEL=0x9C6A3E,
         HAIR_INK=0x26262E, HAIR_SAPPHIRE=0x2E3140, HAIR_AUBURN=0x6A3E42;
   peopleSpecs.push(
-    {k:'davina', n:'Мина',  path:[[14.3,-130],[14.3,-65.5],[14.3,-36.5],[14.3,-100]], spd:1.0,
+    {k:'npc_mina', n:'Мина',  path:[[14.3,-130],[14.3,-65.5],[14.3,-36.5],[14.3,-100]], spd:1.0,
      v:{h:1.66, sh:0.004, cap:0x8A3A2E, scarf:0xC98080,
-        tints:[['HAIR',0x8A5A2E],['Tops_01_CLOTH',0x9E4A44],['Bottoms_01_CLOTH',0x4A4E5C],
+        tints:[['HAIR',0x8A5A2E],['Onepiece',0xB85A50],['Bottoms_01_CLOTH',0x6A6E7C],
                ['EyeIris',0x6A4A2A],['SKIN',0xD8B79E],['FaceMouth',0xB45A5A]]},
      dlg:'Добрый вечер! Идите на север — там лавка «Маруяма и Куроганэ» под стеной станции: приставки, картриджи, диски. Дверь светится.'},
     {k:'npc_saori', n:'Юки', path:[[-14.3,-136],[-14.3,-118],[-10,-122],[-14.3,-130]], spd:0.8,
@@ -1158,8 +1158,8 @@ function buildCity(){
         glasses:true, noStrings:1, neckW:1.15, hipsW:0.97, headW:1.05,
         tints:[['HAIR',HAIR_COAL],['Tops_01_CLOTH',0x6A8AB8],['Bottoms_01_CLOTH',0x70707E],['Shoes_01_CLOTH',0xD8D0BC]]},
      dlg:'Виадук Собу-линии стоит тут с довоенных лет. Электрический город вырос из лавок под его арками — Маруяма был из первых.'},
-    {k:'davina', n:'Дзюн', path:[[14.3,30],[14.3,90],[14.3,150],[14.3,110],[14.3,60]], spd:1.05,
-     v:{h:1.63, sh:0.005, cap:0x3A5A6E, style:'ponytail',
+    {k:'npc_jun', n:'Дзюн', path:[[14.3,30],[14.3,90],[14.3,150],[14.3,110],[14.3,60]], spd:1.05,
+     v:{h:1.63, sh:0.005, cap:0x3A5A6E,
         tints:[['HAIR',HAIR_BROWN],['Tops_01_CLOTH',0xC2933A],['Bottoms_01_CLOTH',0x565A44],
                ['Shoes_01_CLOTH',0x8E8E98],['EyeIris',0x4A6A3A],['SKIN',0xDCAE96],['FaceMouth',0xB85A5A]]},
      dlg:'На юг — переулки с автоматами и старые лавки компонентов. А за городом холмы и дорога на юго-запад.'},
@@ -1191,19 +1191,21 @@ function buildCity(){
      v:{h:1.60, male:1, cap:0x3A4A3E, style:'short', hs:{t3:0.82}, hsBackOff:1, noStrings:1,
         tints:[['HAIR',HAIR_RUST],['Tops_01_CLOTH',0x8CB094],['Bottoms_01_CLOTH',0x84868E]]},
      dlg:null},
-    {k:'davina', n:'Цуба', path:[[14.3,238],[14.3,218],[14.3,232],[14.3,225]], spd:0.85,
-     v:{h:1.32, male:1, chibi:1.22, cap:0xC87A3A, style:'short', hs:{t3:0.8}, hsBackOff:1, scarf:0xD8A24A,
-        tints:[['HAIR',HAIR_WALNUT],['Tops_01_CLOTH',0xC87A3A],['Bottoms_01_CLOTH',0x3A4160]]},
+    {k:'npc_tsuba', n:'Цуба', path:[[14.3,238],[14.3,218],[14.3,232],[14.3,225]], spd:0.85,
+     v:{h:1.32, cap:null, scarf:0xD8A24A,
+        tints:[['HAIR',HAIR_WALNUT],['Tops_01_CLOTH',0xC87A3A],['Bottoms_01_CLOTH',0x3A4160],
+               ['SKIN',0xE4C4AA]]},
      dlg:null},
-    {k:'davina', n:'Мио', path:[[-10,-162],[0,-166],[10,-162],[0,-156]], spd:1.0,
-     v:{h:1.22, chibi:1.28, cap:null, dress:1, style:'twin', muffs:0xE8D8EE,
+    {k:'npc_mio', n:'Мио', path:[[-10,-162],[0,-166],[10,-162],[0,-156]], spd:1.0,
+     v:{h:1.22, cap:null, muffs:0xE8D8EE, style:'twin',
         tints:[['HAIR',HAIR_CARAMEL],['Onepiece',0xB88BC2],['Bottoms_01_CLOTH',0x5E4456],
                ['EyeIris',0x7A4A8A],['SKIN',0xEAD2C2]]},
      dlg:null},
-    // клерк лавки Маруямы: стоит за прилавком, живая (хозяин — призрак)
-    {k:'davina', n:'Томо', path:[[SHOP_CLERK_POS[0],SHOP_CLERK_POS[1]]], spd:0.001,
-     v:{h:1.62, cap:null, dress:1, style:'ponytail', sh:-0.002,
-        tints:[['HAIR',HAIR_AUBURN],['Onepiece',0xC9808C],['Bottoms_01_CLOTH',0x5A4E5E],
+    // клерк лавки Маруямы: стоит за прилавком, живая (хозяин — призрак).
+    // v46: своя фабричная модель (блузка+юбка+гольфы, хвост) — не клон Давины
+    {k:'npc_tomo', n:'Томо', path:[[SHOP_CLERK_POS[0],SHOP_CLERK_POS[1]]], spd:0.001,
+     v:{h:1.62, sh:-0.002, cap:null,
+        tints:[['HAIR',HAIR_AUBURN],['Tops_01_CLOTH',0xC9808C],['Bottoms_01_CLOTH',0x5A4E5E],
                ['Shoes_01_CLOTH',0x3A3238],['EyeIris',0x8A5A3A],['SKIN',0xDCAE96],['FaceMouth',0xC26A6A]]},
      dlg:['Добрый вечер! Лавка «Маруяма и Куроганэ»: приставки, картриджи, диски — всё как при хозяине. Полки трогать можно, смотреть — нужно.',
           'Телеящик в углу подключён к Famicom ещё с прошлого века. Хозяин играл в сочельник каждый год — теперь экран живёт сам по себе.',
@@ -1605,14 +1607,13 @@ function makeCabinet(){
 // сутулости), серебряный зачёс, борода, золотые очки и набалдашник, цепочка
 // с часами, бархатно-винный пиджак; плывёт над полом лавки (hover)
 function spawnGhost(){
-  const v={h:1.78, male:1, cap:null, hover:1,
-    hs:{t1:1.14, t2:1.0, t3:0.72}, hsBackOff:1,
+  // v46: у призрака СВОЯ фабричная модель npc_maruyama (седой «ёжик»,
+  // винный пиджак с длинным рукавом) — не клон Давины. Аксессуары навешивает
+  // applyPersonaVariant: золотые очки, борода, цепочка с часами, трость.
+  const v={h:1.78, hover:1, cap:null,
     glasses:0xC9A24B, beard:0xE8E4DA, chain:0xC9A24B,
-    cane:1, knob:0xC9A24B, noStrings:1, neckW:1.14, hipsW:0.94, headW:0.97, sh:0.006,
-    tints:[['HAIR',0xE8E4DA],['FaceBrow',0xB9BCC2],['EyeIris',0x8A5A2A],['FaceMouth',0xC98A7A],
-      ['SKIN',0xC9B6AB],['Tops_01_CLOTH',0x45202E],['Bottoms_01_CLOTH',0x23262E],
-      ['Shoes_01_CLOTH',0x241A12]]};
-  const w=makePerson('davina','Призрак Маруямы', [[GHOST_POS[0],GHOST_POS[1]]], 0.001, [
+    cane:1, knob:0xC9A24B, neckW:1.14, sh:0.006};
+  const w=makePerson('npc_maruyama','Призрак Маруямы', [[GHOST_POS[0],GHOST_POS[1]]], 0.001, [
     'О-о… живая девочка с кроличьими ушками. Прости старика, Давина: я сорок лет любовал покупателей — привычка и смерть не разлучили.',
     'Маруяма. Лавка моя — «Маруяма и Куроганэ». Куроганэ — напарник мой, Куросава… долгая история. Всё на полках: приставки, картриджи, диски.',
     'Говорят, я был красавцем в эпоху Сёва. Аритмия и налоги доконали всех, кроме осанки. Смотри — спина прямая: умер, и то красиво.',
@@ -1675,10 +1676,17 @@ function updateQuest(){
   } else if(q.stage===1){
     const inside=pz.x>SHOP_X0+0.4 && pz.x<SHOP_X1-0.4 && pz.z>SHOP_ZB+0.3 && pz.z<SHOP_ZF-0.2;
     if(inside){
-      spawnGhost();
-      questToast('Внутри у аркады кто-то стоит… снежинки за дверью кружатся сильнее', 5000);
-      setObj('Поговорите с призраком у аркады (E)');
-      G.marker.visible=false;
+      // v46 ФИКС ЛАГА: раньше spawnGhost() дёргался КАЖДЫЙ КАДР, пока стадия 1 —
+      // каждая копия это полный клон скелетной модели + клон материалов +
+      // proc-анимация: десятки моделей в одной точке -> лаг и «куча призраков».
+      // Теперь: объявление один раз, спавн — ретраями до первой удачной загрузки.
+      if(!q.announced){
+        q.announced=true;
+        questToast('Внутри у аркады кто-то стоит… снежинки за дверью кружатся сильнее', 5000);
+        setObj('Поговорите с призраком у аркады (E)');
+        G.marker.visible=false;
+      }
+      if(!G.quest.ghost) spawnGhost();
     }
   }
 }
