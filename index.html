@@ -4259,9 +4259,13 @@ function loadPersonas(done){
   G.personas={}; G.personaAnims={};
   names.forEach(key=>{
     dpLoadGLB(key, gltf=>{
-      // v42: маркер запечённых весов (dpBake) — davina_proc пропустит рантайм-фиксы
-      if(gltf.asset && gltf.asset.extras && gltf.asset.extras.dpBake) window.DPBAKED=true;
       const root=gltf.scene;
+      // v42: маркер запечённых весов (dpBake) — davina_proc пропустит рантайм-фиксы.
+      // v51: маркер ПЕР-МОДЕЛИ (root.userData), а не глобальный DPBAKED:
+      // глобальный зависел от порядка загрузки (кто первый — у того и правила),
+      // из-за чего NPC чинились «по-разному» между запусками
+      if(gltf.asset && gltf.asset.extras && gltf.asset.extras.dpBake) root.userData.dpBaked=true;
+      if(gltf.asset && gltf.asset.extras && gltf.asset.extras.dpFactory) root.userData.dpFactory=true;
       const box=new THREE.Box3().setFromObject(root);
       const h=Math.max(0.001, box.max.y-box.min.y);
       root.scale.setScalar(1.72/h);
@@ -4353,12 +4357,13 @@ function applyPersonaVariant(obj, v){
       const m2=m.clone();                       // материалы НЕ разделять между NPC
       // v37: группы материалов гасим точечно (Material.visible) — модель
       // декомпозирована по материалам, сокрытие меша целиком било по лишнему
-      if(nm.indexOf('Accessory_Rabbit')>=0) m2.visible=false;   // ушки/хвост — только у Давины
+      if(nm.indexOf('Accessory_Rabbit')>=0 && !(root.userData&&root.userData.dpFactory)) m2.visible=false;   // ушки/хвост — только у Давины
       // v44: мужская стрижка И собранные причёски — без длинных прядей сзади
       if((v.male || v.hsBackOff) && nm.indexOf('HairBack')>=0) m2.visible=false;
       if((v.male||v.old) && nm.indexOf('Onepiece')>=0) m2.visible=false; // мужчины/старик без платья: куртка+штаны
-      if(v.noHoodie && nm.indexOf('Tops_01')>=0) m2.visible=false;       // без худи
-      if(v.dress && nm.indexOf('Tops_01')>=0) m2.visible=false;          // v44: платье (Onepiece виден)
+      // v51: правила noHoodie/dress («спрятать Tops_01») УДАЛЕНЫ — фабричные
+      // модели одеты по-своему (Tops_01 — единственный верх); скрытие оставляло
+      // NPC с голым торсом и T-позой рук («нет руки у всех»)
       for(const t of tints){
         if(nm.indexOf(t[0])>=0){
           if(/HAIR|FaceBrow/.test(nm)){         // v37: волосы/брови — ТОЧНЫЙ цвет
@@ -5077,7 +5082,11 @@ function makeProcAnim(root, anims){
   // при загрузке). Рантайм-фиксы весов пропускаем — иначе soften масштабировал
   // бы подол второй раз. v43: dpExtendHem тоже запечён в геометрию файла —
   // тоже под флагом (старые GLB без маркера по-прежнему удлиняются кодом).
-  if(!window.DPBAKED){
+  // v51: пер-модельный маркер (root.userData.dpBaked/dpFactory) вместо
+  // глобального DPBAKED — рантайм-хирургия больше не зависит от порядка
+  // загрузки моделей; фабричные GLB уже несут правильные веса в файле
+  const DP_BAKED = (root.userData && (root.userData.dpBaked || root.userData.dpFactory)) || window.DPBAKED;
+  if(!DP_BAKED){
     dpFixClothWeights(root);   // v41: правила весов (подол — мягкий градиент)
     dpFixStraps(root);         // v40: ремешки на свою ногу
     dpSewSeams(root);          // v41: СШИВКА разошедшихся швов
