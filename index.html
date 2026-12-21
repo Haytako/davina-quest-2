@@ -5080,6 +5080,14 @@ function dpFixYukata(root){
     if(!o.isSkinnedMesh || !o.geometry || !o.skeleton) return;
     if(o.geometry._dpYukataFixed) return;
     o.geometry._dpYukataFixed=true;
+    // v60: правило действует ТОЛЬКО на юкату (Tops_01_CLOTH_*). Прежний
+    // «слепой» подъём Y<0.08 затягивал в подол ступни (Body_00_SKIN, Y от
+    // 0.010) и гэту (Shoes_01_CLOTH, Y 0.000..0.067) — ноги оставались
+    // босыми, обувь исчезала. Теперь обувь и кожа не трогаются вовсе,
+    // а подол юкаты (CLOTH_01, кромка 0.112) чинится как в v58 — «шип»
+    // между ног остаётся вылеченным.
+    const matsY=Array.isArray(o.material)?o.material:[o.material];
+    if(!matsY.some(m=>/Tops_01_CLOTH/.test((m&&m.name)||''))) return;
     const g=o.geometry, p=g.attributes.position,
           si=g.attributes.skinIndex, sw=g.attributes.skinWeight;
     if(!si||!sw) return;
