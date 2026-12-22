@@ -6276,15 +6276,29 @@ function makePerson(key, name, path, speed, dialog, v){
   // applyPersonaVariant — сутулость/чиби-голова входят в rest-кэш; физика
   // одежды (подол/шнурки) строится на геометрии этого инстанса.
   const proc=makeProcAnim(obj, (G.personaAnims&&G.personaAnims[key])||[]);
-  // v43 M2: трость вертикально в МИРЕ в позе шага (ось кости кисти сама по
-  // себе не вертикальна — без этого трость торчала горизонтальной палкой)
+  // v43 M2→v64.4: трость — ХВАТ В IDLE-ПОЗЕ (механика «персонаж держит
+  // предмет рукой»). v43 калибровала мир-вертикаль по позе ШАГА (t=1/60
+  // после одного update), а поза сразу сбрасывалась в idle — на любой
+  // другой позе компенсация уплывала, и трость висела в воздухе под
+  // углом (скриншот деда 2026-12-22). Теперь калибровка на idle:
+  // трость мир-вертикальна, рукоять (верх) в кулаке, наконечник у земли;
+  // в походке она естественно качается вместе с рукой.
   const cane=obj.getObjectByName('NPC_Cane');
   if(cane && cane.parent && cane.parent.isBone){
-    proc.update(1/60,{moving:true,run:false,onGround:true,vy:0});
+    proc.update(1/60,{moving:false,run:false,onGround:true,vy:0});
     obj.updateMatrixWorld(true);
     const wq=new THREE.Quaternion(); cane.parent.getWorldQuaternion(wq);
-    cane.quaternion.copy(wq).invert();
-    proc.update(1/60,{moving:false,run:false,onGround:true,vy:0});
+    const wp=new THREE.Vector3(); cane.parent.getWorldPosition(wp);
+    cane.quaternion.copy(wq).invert();          // мир-вертикаль
+    // накопленный масштаб руки (персона-рост v.h): локальный офсет
+    // умножается на него, поэтому мир-цель считаем в масштабе S
+    const bs=new THREE.Vector3();
+    cane.parent.matrixWorld.decompose(new THREE.Vector3(), new THREE.Quaternion(), bs);
+    const S=bs.y;
+    // мир-цель центра трости: кулак минус полдлины (рукоять сверху),
+    // +2 см·S к ладони; наконечник не уходит под пол
+    const target=new THREE.Vector3(wp.x, Math.max(wp.y-0.36*S, 0.36*S+0.008), wp.z+0.02*S);
+    cane.position.copy(cane.parent.worldToLocal(target.clone()));
   }
   const w={ obj, proc, path, idx:Math.min(1,path.length-1), speed:speed||1.1, wait:0, t:Math.random()*10, name, dialog,
             moving:false, hover:(v&&v.hover)?1:0,
@@ -7175,16 +7189,24 @@ function makeShop(){
   // запад z -187.9..-185.1; витрины x 30.68-32.23 и 35.78-37.33).
   const posterLoader=new THREE.TextureLoader();
   // v64: ВСЕ 6 плакатов на ЗАДНЕЙ СТЕНЕ ВЫШЕ стеллажа (стеллаж до 2.73,
-  // стена до 4.2): x 31.0..37.0, центр y=3.0 — из любой точки комнаты
-  // ничего их не перекрывает (боковые стеллажи и витрины ниже по высоте).
+  // стена до 4.2): x 31.0..37.0.
+  // v64.5 (проверка «не заслоняет ли», прикладная геометрия): задняя стена
+  // лавки — коробка 8.6×4.2 с гранями z −190.40..−190.12: прежние плакаты на
+  // z=−190.24 висели ВНУТРИ стены и были не видны вовсе (красные маркеры-проба
+  // торчали из стены только краем). Теперь z=−190.10 — перед гранью стены.
+  // Второй слой проблемы: задник стеллажа — панель до 2.73 на z≈−189.65,
+  // ПЕРЕД плакатами. Линия взгляда с глаз 1.6, перелетевшая кромку стеллажа,
+  // приходит к плакатам на высоте 2.73+0.51/d: при y=3.0 низ плакатов (2.67)
+  // был ниже неё ВСЕГДА. y=3.3: низ 2.97-3.00 — плакат целиком виден с
+  // d>2.1 м (из любой точки зала), верх 3.62 < потолка 3.90.
   const POSTERS=[
     // [файл, ширина, высота, позиция, поворот (лицом ВНУТРЬ комнаты)]
-    ['assets/posters/poster_1.jpg', 0.62, 0.62, [31.00, 3.00, -190.24], 0],
-    ['assets/posters/poster_3.png', 0.62, 0.62, [32.20, 3.00, -190.24], 0],
-    ['assets/posters/poster_2.png', 0.60, 0.60, [33.40, 3.00, -190.24], 0],
-    ['assets/posters/poster_5.jpg', 0.58, 0.61, [34.60, 3.00, -190.24], 0],
-    ['assets/posters/poster_4.png', 0.44, 0.66, [35.70, 3.00, -190.24], 0],
-    ['assets/posters/poster_6.png', 0.46, 0.64, [36.90, 3.00, -190.24], 0],
+    ['assets/posters/poster_1.jpg', 0.62, 0.62, [31.00, 3.30, -190.10], 0],
+    ['assets/posters/poster_3.png', 0.62, 0.62, [32.20, 3.30, -190.10], 0],
+    ['assets/posters/poster_2.png', 0.60, 0.60, [33.40, 3.30, -190.10], 0],
+    ['assets/posters/poster_5.jpg', 0.58, 0.61, [34.60, 3.30, -190.10], 0],
+    ['assets/posters/poster_4.png', 0.44, 0.66, [35.70, 3.30, -190.10], 0],
+    ['assets/posters/poster_6.png', 0.46, 0.64, [36.90, 3.30, -190.10], 0],
   ];
   for(const [src,w,h,pos,ry] of POSTERS){
     posterLoader.load(src, (tex)=>{
