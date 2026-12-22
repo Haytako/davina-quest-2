@@ -438,25 +438,45 @@ function makeTrain(z){
     if(state.x>340){ state.x=340; state.dir=-1; state.pause=6; }
     if(state.x<-340){ state.x=-340; state.dir=1; state.pause=6; }
     grp.position.x=state.x;
+    G.trainX=state.x;   // v48: позиция состава для звукового слоя (DQ_SFX)
   }});
 }
 
 // ---------- станция Акихабара (ниже виадука: палуба видна над ней) ----------
+// v50: в восточном крыле станции — ПРОЛЁТ-ЛАВКА («Маруяма и Куроганэ» в
+// здании станции, как реальные магазинчики на первом этаже): фасад остаётся
+// одной плоскостью z=-182, вывеска 'AKIHABARA STATION' не перекрывается,
+// отдельных коробок перед станцией больше нет.
+const STATION_BAY_X0=29.3, STATION_BAY_X1=38.7, STATION_BAY_TOP=4.2;
 function makeStation(cx, z){
   const grp=new THREE.Group();
   const W=120, D=14, H=9.5;
   const fx=facadeTexture('#8a7263',3,77);
   const tex=fx.map, glow=fx.glow;
-  tex.wrapS=THREE.RepeatWrapping; tex.repeat.set(8,1);
-  glow.wrapS=THREE.RepeatWrapping; glow.repeat.set(8,1);
-  const body=new THREE.Mesh(new THREE.BoxGeometry(W,H,D),
-    new THREE.MeshLambertMaterial({map:tex, emissive:0xffd9a5, emissiveMap:glow, emissiveIntensity:0.8}));
-  body.position.y=H/2; body.castShadow=true; body.receiveShadow=true;
-  grp.add(body);
-  const capS=new THREE.Mesh(new THREE.BoxGeometry(W+0.4,0.18,D+0.4),
-    new THREE.MeshLambertMaterial({color:0xe9eef2}));
-  capS.position.y=H+0.28; capS.receiveShadow=true;
-  grp.add(capS);
+  const facMat=(w)=>{                       // тайлинг фасада по ширине части
+    const t=tex.clone(), g=glow.clone();
+    t.wrapS=THREE.RepeatWrapping; t.repeat.set(Math.max(1,Math.round(w/15)),1);
+    g.wrapS=THREE.RepeatWrapping; g.repeat.copy(t.repeat);
+    return new THREE.MeshLambertMaterial({map:t, emissive:0xffd9a5,
+      emissiveMap:g, emissiveIntensity:0.8});
+  };
+  // корпус из трёх объёмов: западное крыло, восточное крыло, простенок над пролётом
+  const parts=[
+    [cx-W/2,            cx+STATION_BAY_X0, 0,              H],  // запад (вывески, вход)
+    [cx+STATION_BAY_X1, cx+W/2,            0,              H],  // восток
+    [cx+STATION_BAY_X0, cx+STATION_BAY_X1, STATION_BAY_TOP, H],  // над лавкой
+  ];
+  for(const [x0,x1,y0,y1] of parts){
+    const w=x1-x0, hh=y1-y0;
+    const m=new THREE.Mesh(new THREE.BoxGeometry(w,hh,D), facMat(w));
+    m.position.set((x0+x1)/2, y0+hh/2, 0);
+    m.castShadow=true; m.receiveShadow=true;
+    grp.add(m);
+    const cap=new THREE.Mesh(new THREE.BoxGeometry(w+0.4,0.18,D+0.4),
+      new THREE.MeshLambertMaterial({color:0xe9eef2}));
+    cap.position.set((x0+x1)/2, H+0.28, 0); cap.receiveShadow=true;
+    grp.add(cap);
+  }
   addBoard(grp, -30, 7.4, D/2+0.25, 0, '秋葉原駅', '#1f3a5c', '#ffffff', 30);
   addBoard(grp,  18, 7.4, D/2+0.25, 0, 'AKIHABARA STATION', '#1f3a5c', '#ffffff', 34);
   // вход: тёмный стеклянный портал
@@ -466,9 +486,16 @@ function makeStation(cx, z){
   const gateFrame=new THREE.Mesh(new THREE.BoxGeometry(13,0.5,1.4), M.dark);
   gateFrame.position.set(0,4.8,D/2+0.4);
   grp.add(gateFrame);
+  // тёмные устои пролёта между внешними стенами и стенами комнаты
+  const pierW=new THREE.Mesh(new THREE.BoxGeometry(0.4,STATION_BAY_TOP,D), M.dark);
+  pierW.position.set(cx+STATION_BAY_X0+0.2, STATION_BAY_TOP/2, 0); grp.add(pierW);
+  const pierE=pierW.clone(); pierE.position.x=cx+STATION_BAY_X1-0.2; grp.add(pierE);
   grp.position.set(cx,0,z);
   G.scene.add(grp);
-  addCollider(cx-W/2, z-D/2, cx+W/2, z+D/2, H);
+  addCollider(cx-W/2, z-D/2, cx+STATION_BAY_X0, z+D/2, H);
+  addCollider(cx+STATION_BAY_X1, z-D/2, cx+W/2, z+D/2, H);
+  // тыл пролёта за комнатой (комната занимает z-1.4..z+D/2 — стены даст makeShop)
+  addCollider(cx+STATION_BAY_X0, z-D/2, cx+STATION_BAY_X1, z-1.4, H);
 }
 
 // ---------- тротуары, переходы, площадь ----------
@@ -666,15 +693,25 @@ function makePerson(key, name, path, speed, dialog, v){
     proc.update(1/60,{moving:false,run:false,onGround:true,vy:0});
   }
   const w={ obj, proc, path, idx:Math.min(1,path.length-1), speed:speed||1.1, wait:0, t:Math.random()*10, name, dialog,
-            moving:false, hover:(v&&v.hover)?1:0 };
+            moving:false, hover:(v&&v.hover)?1:0,
+            // v48: зеваки — у витрины разворачиваются к «lookAt» и стоят дольше
+            lookAt:(v&&v.lookAt)?v.lookAt.slice(0):null,
+            pauseMin:(v&&v.pause)?v.pause[0]:0.6, pauseMax:(v&&v.pause)?v.pause[1]:2.4 };
   w.update=(dt)=>{
     w.t+=dt;
     const target=w.path[w.idx];
     const dx=target[0]-w.obj.position.x, dz=target[1]-w.obj.position.z;
     const d=Math.hypot(dx,dz);
     w.moving=false;
-    if(w.wait>0){ w.wait-=dt; }
-    else if(d<0.35){ w.idx=(w.idx+1)%w.path.length; w.wait=0.6+Math.random()*1.8; }
+    if(w.wait>0){ w.wait-=dt;
+      if(w.lookAt){
+        const ty=Math.atan2(w.lookAt[0]-w.obj.position.x, w.lookAt[1]-w.obj.position.z);
+        let dy=ty-w.obj.rotation.y; dy=Math.atan2(Math.sin(dy),Math.cos(dy));
+        w.obj.rotation.y+=dy*Math.min(1,dt*3);
+      }
+    }
+    else if(d<0.35){ w.idx=(w.idx+1)%w.path.length;
+      w.wait=w.pauseMin+Math.random()*(w.pauseMax-w.pauseMin); }
     else {
       const step=Math.min(d, w.speed*dt);
       w.obj.position.x+=dx/d*step;
@@ -1123,9 +1160,8 @@ function buildCity(){
     vending(vx,vz,ry);
   }
 
-  // --- скамейки и такси ---
+  // --- скамейки; v49: статичные машины убраны — весь транспорт ездит (makeTraffic) ---
   bench(-16.4,-124,Math.PI/2); bench(16.4,-124,-Math.PI/2); bench(-16.4,20,Math.PI/2); bench(16.4,150,-Math.PI/2);
-  taxi(-6.5,-62.3,0.1); taxi(7,-132,Math.PI/2);
 
   // --- рождественский декор (сочельник) ---
   buildChristmas();
@@ -1144,72 +1180,94 @@ function buildCity(){
   peopleSpecs.push(
     {k:'npc_mina', n:'Мина',  path:[[14.3,-130],[14.3,-65.5],[14.3,-36.5],[14.3,-100]], spd:1.0,
      v:{h:1.66, sh:0.004, cap:0x8A3A2E, scarf:0xC98080,
-        tints:[['HAIR',0x8A5A2E],['Onepiece',0xB85A50],['Bottoms_01_CLOTH',0x6A6E7C],
+        tints:[['HAIR',0x8A5A2E],['Onepiece',0x1F2A44],['Bottoms_01_CLOTH',0x6A6E7C],
                ['EyeIris',0x6A4A2A],['SKIN',0xD8B79E],['FaceMouth',0xB45A5A]]},
      dlg:'Добрый вечер! Идите на север — там лавка «Маруяма и Куроганэ» под стеной станции: приставки, картриджи, диски. Дверь светится.'},
     {k:'npc_saori', n:'Юки', path:[[-14.3,-136],[-14.3,-118],[-10,-122],[-14.3,-130]], spd:0.8,
      v:{h:1.55, sh:-0.003, cap:null, dress:1, style:'long', hs:{t1:1.04,t2:1.08,t3:1.32},
         muffs:0xE8E0EE, scarf:0x6FAE94,
         tints:[['HAIR',HAIR_SAPPHIRE],['Onepiece',0xAEC2F0],['Bottoms_01_CLOTH',0x6A78A0],
-               ['Shoes_01_CLOTH',0xD8D4E6],['EyeIris',0x3A5A8A],['SKIN',0xE8D2C2],['FaceMouth',0xC26A6A]]},
+               ['Shoes_01_CLOTH',0x241A12],['EyeIris',0x3A5A8A],['SKIN',0xE8D2C2],['FaceMouth',0xC26A6A]]},
      dlg:'Радио Кайкан — десять этажей аниме, фигурок и ретро-игр. Но лавка Маруямы старше их всех: там ещё продают картриджи россыпью.'},
     {k:'npc_tatsumi', n:'Кайто', path:[[-14.3,-65],[-14.3,-37.5],[-60,-37.5],[-120,-37.5],[-60,-37],[-14.3,-37]], spd:1.2,
      v:{h:1.74, male:1, cap:null, style:'buzz', hs:{t1:0.72,t2:0.72,t3:0.62}, hsBackOff:1,
         glasses:true, noStrings:1, neckW:1.15, hipsW:0.97, headW:1.05,
-        tints:[['HAIR',HAIR_COAL],['Tops_01_CLOTH',0x6A8AB8],['Bottoms_01_CLOTH',0x70707E],['Shoes_01_CLOTH',0xD8D0BC]]},
+        tints:[['HAIR',HAIR_COAL],['Tops_01_CLOTH',0x1F2A44],['Bottoms_01_CLOTH',0x262A30],['Shoes_01_CLOTH',0xC8B494]]},
      dlg:'Виадук Собу-линии стоит тут с довоенных лет. Электрический город вырос из лавок под его арками — Маруяма был из первых.'},
     {k:'npc_jun', n:'Дзюн', path:[[14.3,30],[14.3,90],[14.3,150],[14.3,110],[14.3,60]], spd:1.05,
      v:{h:1.63, sh:0.005, cap:0x3A5A6E,
-        tints:[['HAIR',HAIR_BROWN],['Tops_01_CLOTH',0xC2933A],['Bottoms_01_CLOTH',0x565A44],
-               ['Shoes_01_CLOTH',0x8E8E98],['EyeIris',0x4A6A3A],['SKIN',0xDCAE96],['FaceMouth',0xB85A5A]]},
+        tints:[['HAIR',HAIR_BROWN],['Tops_01_CLOTH',0xD8CCB6],['Bottoms_01_CLOTH',0x2E333A],
+               ['Shoes_01_CLOTH',0x2E2A28],['EyeIris',0x4A6A3A],['SKIN',0xDCAE96],['FaceMouth',0xB85A5A]]},
      dlg:'На юг — переулки с автоматами и старые лавки компонентов. А за городом холмы и дорога на юго-запад.'},
     {k:'npc_gaku', n:'Рё', path:[[0,-146],[10,-146],[10,-124],[0,-124],[-10,-140]], spd:0.9,
      v:{h:1.68, male:1, old:-0.12, cap:null, style:'buzz', hs:{t1:0.7,t2:0.68,t3:0.58}, hsBackOff:1,
         beard:0xD9D4C8, glasses:0x50483E, noStrings:1, neckW:1.1,
-        tints:[['HAIR',HAIR_SILVER],['FaceBrow',0xC2C2C6],['Tops_01_CLOTH',0xA08A6E],['Bottoms_01_CLOTH',0x82828E],['SKIN',0xC9B6AB]]},
+        tints:[['HAIR',HAIR_SILVER],['FaceBrow',0xC2C2C6],['Tops_01_CLOTH',0x5A4632],['Bottoms_01_CLOTH',0x2E333A],['SKIN',0xC9B6AB]]},
      dlg:'Смотри — главная ёлка у станции. Говорят, в полночь с неё падает первый настоящий снег. Маруяма с напарником её сами наряжали, в 88-м.'},
     {k:'npc_tatsumi', n:'Сора', path:[[-40,-36],[-80,-36],[-120,-36],[-80,-35],[-40,-35]], spd:1.0,
      v:{h:1.69, male:1, cap:0x2E2A26, style:'short', hs:{t3:0.8}, hsBackOff:1, beard:0x3A3630,
         noStrings:1, neckW:1.14,
-        tints:[['HAIR',HAIR_DARK],['Tops_01_CLOTH',0xA8B088],['Bottoms_01_CLOTH',0x8A7466],['SKIN',0xD8A98C]]},
+        tints:[['HAIR',HAIR_DARK],['Tops_01_CLOTH',0xC8B494],['Bottoms_01_CLOTH',0x2E333A],['SKIN',0xD8A98C]]},
      dlg:'Ясукуни-дори — широкая поперечная. Слева офисы, справа живые кварталы.'},
     {k:'npc_saori', n:'Хана', path:[[14.3,185],[14.3,238],[14.3,195],[14.3,155]], spd:0.95,
      v:{h:1.58, sh:-0.004, cap:null, dress:1, style:'twin', muffs:0xEFD8D0,
         tints:[['HAIR',HAIR_BLOND],['Onepiece',0xE8A090],['Bottoms_01_CLOTH',0x7684AC],
-               ['Shoes_01_CLOTH',0xEFD8D0],['EyeIris',0x8A3A3A],['SKIN',0xEAD6C6],['FaceMouth',0xC25A6A]]},
+               ['Shoes_01_CLOTH',0x3A3238],['EyeIris',0x8A3A3A],['SKIN',0xEAD6C6],['FaceMouth',0xC25A6A]]},
      dlg:null},
     {k:'npc_saori', n:'Ая', path:[[-14.3,90],[-14.3,140],[-14.3,100],[-14.3,60]], spd:1.0,
      v:{h:1.56, sh:0.003, cap:0x5E3A4A, style:'ponytail',
-        tints:[['HAIR',HAIR_INK],['Tops_01_CLOTH',0x93B384],['Bottoms_01_CLOTH',0x3E3E4A],['SKIN',0xE2C0A8]]},
+        tints:[['HAIR',HAIR_INK],['Tops_01_CLOTH',0xC8B494],['Bottoms_01_CLOTH',0x3E3E4A],['SKIN',0xE2C0A8]]},
      dlg:null},
     {k:'npc_gaku', n:'Гаку', path:[[40,-36],[80,-36],[120,-36],[80,-35],[40,-35]], spd:1.1,
      v:{h:1.76, male:1, cap:null, sh:0.006, style:'buzz', hs:{t1:0.68,t2:0.7,t3:0.6}, hsBackOff:1,
         beard:0x2E2A28, glasses:true, noStrings:1, neckW:1.18, hipsW:1.0,
-        tints:[['HAIR',HAIR_MOCHA],['Tops_01_CLOTH',0x8A8A9A],['Bottoms_01_CLOTH',0x6A7898],['Shoes_01_CLOTH',0x8E8E98],['SKIN',0xC9A182]]},
+        tints:[['HAIR',HAIR_MOCHA],['Tops_01_CLOTH',0x5A4632],['Bottoms_01_CLOTH',0x1F2A44],['Shoes_01_CLOTH',0x8E8E98],['SKIN',0xC9A182]]},
      dlg:null},
     {k:'npc_gaku', n:'Нори', path:[[-120,-36.3],[-170,-36.3],[-140,-36],[-100,-36]], spd:0.9,
      v:{h:1.60, male:1, cap:0x3A4A3E, style:'short', hs:{t3:0.82}, hsBackOff:1, noStrings:1,
-        tints:[['HAIR',HAIR_RUST],['Tops_01_CLOTH',0x8CB094],['Bottoms_01_CLOTH',0x84868E]]},
+        tints:[['HAIR',HAIR_RUST],['Tops_01_CLOTH',0x2E333A],['Bottoms_01_CLOTH',0x262A30]]},
      dlg:null},
     {k:'npc_tsuba', n:'Цуба', path:[[14.3,238],[14.3,218],[14.3,232],[14.3,225]], spd:0.85,
      v:{h:1.32, cap:null, scarf:0xD8A24A,
-        tints:[['HAIR',HAIR_WALNUT],['Tops_01_CLOTH',0xC87A3A],['Bottoms_01_CLOTH',0x3A4160],
+        tints:[['HAIR',HAIR_WALNUT],['Tops_01_CLOTH',0xC8B494],['Bottoms_01_CLOTH',0x1F2A44],
                ['SKIN',0xE4C4AA]]},
      dlg:null},
     {k:'npc_mio', n:'Мио', path:[[-10,-162],[0,-166],[10,-162],[0,-156]], spd:1.0,
      v:{h:1.22, cap:null, muffs:0xE8D8EE, style:'twin',
-        tints:[['HAIR',HAIR_CARAMEL],['Onepiece',0xB88BC2],['Bottoms_01_CLOTH',0x5E4456],
+        tints:[['HAIR',HAIR_CARAMEL],['Onepiece',0x6B2230],['Bottoms_01_CLOTH',0x5E4456],
                ['EyeIris',0x7A4A8A],['SKIN',0xEAD2C2]]},
      dlg:null},
     // клерк лавки Маруямы: стоит за прилавком, живая (хозяин — призрак).
     // v46: своя фабричная модель (блузка+юбка+гольфы, хвост) — не клон Давины
     {k:'npc_tomo', n:'Томо', path:[[SHOP_CLERK_POS[0],SHOP_CLERK_POS[1]]], spd:0.001,
      v:{h:1.62, sh:-0.002, cap:null,
-        tints:[['HAIR',HAIR_AUBURN],['Tops_01_CLOTH',0xC9808C],['Bottoms_01_CLOTH',0x5A4E5E],
+        tints:[['HAIR',HAIR_AUBURN],['Tops_01_CLOTH',0xC8B494],['Bottoms_01_CLOTH',0x6B2230],
                ['Shoes_01_CLOTH',0x3A3238],['EyeIris',0x8A5A3A],['SKIN',0xDCAE96],['FaceMouth',0xC26A6A]]},
      dlg:['Добрый вечер! Лавка «Маруяма и Куроганэ»: приставки, картриджи, диски — всё как при хозяине. Полки трогать можно, смотреть — нужно.',
           'Телеящик в углу подключён к Famicom ещё с прошлого века. Хозяин играл в сочельник каждый год — теперь экран живёт сам по себе.',
           'А аркада у стены — «Davina\'s Quest», единственный экземпляр. Хозяин говорил: однажды в сочельник придёт игрок. Вы, случайно, не…?']},
+    {k:'npc_kenji', n:'Кэнджи', path:[[14.3,60],[14.3,110],[14.3,150],[14.3,90]], spd:0.95,
+     v:{h:1.76, male:1, cap:null, style:'short', hs:{t1:0.7,t2:0.7,t3:0.6}, hsBackOff:1,
+        noStrings:1, neckW:1.1, hipsW:1.0, headW:1.0,
+        tints:[['HAIR',0x2E2620],['Tops_01_CLOTH',0x2E333A],['Bottoms_01_CLOTH',0x1F2A44],
+               ['Shoes_01_CLOTH',0x241A12]]},
+     dlg:['Зимой у виадука продувает всё. Длинное пальто и графитовый цвет — единственное, что спасает.',
+          'Лавка Маруямы ещё держится. Старик говорил: пока играет музыка в аркаде, улица жива.']},
+    {k:'npc_rei', n:'Рэй', path:[[-14.3,60],[-14.3,110],[-14.3,150],[-14.3,90]], spd:0.9,
+     v:{h:1.64, cap:null, style:'long', hs:{t1:0.8,t2:0.8,t3:0.7},
+        noStrings:1, neckW:1.0, hipsW:1.02, headW:1.0,
+        tints:[['HAIR',0x1A1A20],['Tops_01_CLOTH',0x1F2A44],['Bottoms_01_CLOTH',0x2E333A],
+               ['Shoes_01_CLOTH',0x241A12]]},
+     dlg:['Синие вывески отражаются в лужах даже зимой. Я прихожу сюда смотреть на этот свет.',
+          'Говорят, в сочельник аркада включает игру сама. Проверить не удалось — охрана гоняет.']},
+    {k:'npc_daichi', n:'Дайти', path:[[40,-36],[80,-36],[120,-36],[80,-35],[40,-35]], spd:1.05,
+     v:{h:1.72, male:1, cap:null, style:'buzz', hs:{t1:0.72,t2:0.72,t3:0.62}, hsBackOff:1,
+        noStrings:1, neckW:1.12, hipsW:0.98, headW:1.02,
+        tints:[['HAIR',0x3E2E22],['Tops_01_CLOTH',0x6B2230],['Bottoms_01_CLOTH',0x262A30],
+               ['Shoes_01_CLOTH',0xC8B494]]},
+     dlg:['Бордовая куртка — как у отца в девяностых. Он говорил, Акихабара тогда гудела иначе.',
+          "Если найдёшь аркаду с «Davina's Quest» — сыграй за меня. Мне до закрытия ещё дежурить."]},
+
   );
 }
 
@@ -1219,13 +1277,16 @@ function buildCity(){
 // По сценарию: сочельник, лавка под стеной станции, аркада «Davina's Quest»
 // (1988), призрак партнёра Маруямы — Свидетель. Механика: цепочка целей
 // (метка-искра → разговор E → аркада E) + коллекция «Искры Рождества».
-// v44: лавка — НАСТОЯЩЕЕ ПОМЕЩЕНИЕ: стены/дверь/крыша, внутри полки с
+// v44: лавка — НАСТОЯЩЕЕ ПОМЕЩЕНИЕ: стены/дверь, внутри полки с
 // приставками, картриджами и дисками, CRT-телевизор с запущенной игрой,
 // прилавок с клерком. Призрак и аркада — ВНУТРИ лавки.
-const SHOP_X0=30.2, SHOP_X1=37.8, SHOP_ZB=-181.9, SHOP_ZF=-175.9, SHOP_H=3.3;
+// v50: комната ВСТРОЕНА в пролёт восточного крыла станции (фасад z=-182
+// общий со станцией), выше и шире — камере в помещении есть где жить:
+// 8.6 × 8.4 м, высота 4.2.
+const SHOP_X0=29.7, SHOP_X1=38.3, SHOP_ZB=-190.4, SHOP_ZF=-182.0, SHOP_H=4.2;
 const SHOP_DOOR_X0=33.2, SHOP_DOOR_X1=34.8;
-const SHOP_POS=[34,-181.2], SHOP_DOOR=[34,-175.9], TREE_POS=[-38,-128];
-const GHOST_POS=[33.35,-179.55], CAB_POS=[31.35,-180.75], SHOP_CLERK_POS=[36.05,-178.35];
+const SHOP_POS=[34,-186.2], SHOP_DOOR=[34,-182.0], TREE_POS=[-38,-128];
+const GHOST_POS=[33.3,-186.7], CAB_POS=[30.95,-188.55], SHOP_CLERK_POS=[36.3,-185.95];
 G.quest={stage:0, sparks:0, sparksTotal:0, init:false};
 
 function questToast(msg, ms){
@@ -1256,8 +1317,13 @@ function updSpk(){ const s=document.getElementById('qspk'); if(s) s.textContent=
 const SPARK_POS=[];
 for(let i=0;i<8;i++) SPARK_POS.push([(i%2? 3.2:-3.2), -64-i*8]);            // от вокзальных улиц к площади
 for(let i=0;i<12;i++){ const a=i/12*6.283; SPARK_POS.push([Math.sin(a)*28, -148+Math.cos(a)*15]); } // кольцо площади
-for(let i=0;i<6;i++) SPARK_POS.push([-50+i*20, -192]);                      // вдоль виадука
-SPARK_POS.push([-18,-118],[18,-118],[-30,-133],[30,-136],[-20,-141],[20,-152],[0,-162],[-30,-166],[30,-139]);
+SPARK_POS[18]=[-16,-140.5];  // v49: точка кольца (i=10) в западном корпусе → на площадь
+// v49: линия «вдоль виадука» (z=-192) целиком попадала ВНУТРЬ здания станции
+// и была недоступна — поднята на южную кромку площади (z=-176, в границах плиты)
+for(let i=0;i<6;i++) SPARK_POS.push([-40+i*16, -176]);
+// v49: западная дуга кольца и угол у вокзала — в корпусах зданий; сдвинуты
+// на свободную мощёную часть площади (колонка x -14..-16 свободна)
+SPARK_POS.push([-6,-118],[18,-118],[-14,-129],[30,-136],[-14,-141],[20,-152],[0,-162],[-30,-166],[30,-139]);
 SPARK_POS.push([31.4,-177.5],[36.5,-178.9],[35.8,-178.7]);                  // v44: три искры ВНУТРИ лавки
 function makeSpark(x,z,gold,big){
   const m=new THREE.Mesh(new THREE.OctahedronGeometry(big?0.22:0.10),
@@ -1362,49 +1428,13 @@ function shopPoster(w,h,draw){
   const t=new THREE.CanvasTexture(cv); t.magFilter=THREE.NearestFilter;
   return new THREE.Mesh(new THREE.PlaneGeometry(w,h), new THREE.MeshBasicMaterial({map:t}));
 }
-// CRT-телевизор в углу: тумба, корпус, экран с ИДУЩЕЙ игрой (CanvasTexture,
-// redraw каждые ~0.12 c), антенна, Famicom на нижней полке, пады, провода
-function makeCRT(x,z){
-  const grp=new THREE.Group();
-  const woodD=new THREE.MeshLambertMaterial({map:shopWoodTex(true)});
-  const stand=new THREE.Mesh(new THREE.BoxGeometry(0.95,0.55,0.62), woodD);
-  stand.position.y=0.275; stand.castShadow=stand.receiveShadow=true; grp.add(stand);
-  const body=new THREE.Mesh(new THREE.BoxGeometry(0.58,0.46,0.5),
-    new THREE.MeshLambertMaterial({color:0x35322e}));
-  body.position.y=0.78; body.castShadow=true; grp.add(body);
+// v50.1: ЖИВОЙ ЭКРАН «Davina Quest» — общий генератор анимации (звёзды,
+// платформы, прыгающий герой, враг, счёт). Используется и CRT-телевизором,
+// и аркадным автоматом: у автомата экран больше не пустой.
+function makeGameScreenTex(){
   const cv=document.createElement('canvas'); cv.width=128; cv.height=96;
   const g2=cv.getContext('2d');
   const tex=new THREE.CanvasTexture(cv); tex.magFilter=THREE.NearestFilter;
-  const screen=new THREE.Mesh(new THREE.PlaneGeometry(0.43,0.32),
-    new THREE.MeshBasicMaterial({map:tex}));
-  screen.position.set(-0.05,0.80,0.253); grp.add(screen);
-  for(let i=0;i<2;i++){
-    const kn=new THREE.Mesh(new THREE.CylinderGeometry(0.02,0.02,0.015,8),
-      new THREE.MeshLambertMaterial({color:0x181614}));
-    kn.rotation.x=Math.PI/2; kn.position.set(0.20,0.84-i*0.1,0.253); grp.add(kn);
-  }
-  for(const a of [-0.45,0.3]){
-    const ant=new THREE.Mesh(new THREE.CylinderGeometry(0.006,0.006,0.42,6),
-      new THREE.MeshLambertMaterial({color:0x8a8a8a}));
-    ant.position.set(0.02+a*0.15,1.12,0); ant.rotation.z=a; grp.add(ant);
-  }
-  const fc=new THREE.Mesh(new THREE.BoxGeometry(0.3,0.07,0.22),
-    new THREE.MeshLambertMaterial({color:0xE8E2D4}));
-  fc.position.set(0,0.10,0.06); grp.add(fc);
-  const fcl=new THREE.Mesh(new THREE.BoxGeometry(0.3,0.05,0.22),
-    new THREE.MeshLambertMaterial({color:0x8E2F2F}));
-  fcl.position.set(0,0.16,0.06); grp.add(fcl);
-  for(const sx of [-0.36,0.36]){
-    const pad=new THREE.Mesh(new THREE.BoxGeometry(0.09,0.025,0.06),
-      new THREE.MeshLambertMaterial({color:0x8E2F2F}));
-    pad.position.set(sx,0.575,0.18); grp.add(pad);
-  }
-  const wire=new THREE.Mesh(new THREE.BoxGeometry(0.85,0.012,0.012),
-    new THREE.MeshLambertMaterial({color:0x2a2420}));
-  wire.position.set(0,0.028,0.26); grp.add(wire);
-  grp.position.set(x,0,z);
-  G.scene.add(grp);
-  // «идущая игра»: звёзды, платформы-земля, прыгающий герой, враг, счёт
   const stars=[]; for(let i=0;i<26;i++) stars.push([Math.random()*128,Math.random()*58,Math.random()*1.5+0.5]);
   const grounds=[]; for(let i=0;i<20;i++) grounds.push(Math.random()<0.15?2:(Math.random()<0.5?1:0));
   let acc=0, t=0;
@@ -1432,6 +1462,48 @@ function makeCRT(x,z){
     g2.fillText('DAVINA QUEST',60,10);
     tex.needsUpdate=true;
   }});
+  return tex;
+}
+// CRT-телевизор в углу: тумба, корпус, экран с ИДУЩЕЙ игрой (CanvasTexture,
+// redraw каждые ~0.12 c), антенна, Famicom на нижней полке, пады, провода
+function makeCRT(x,z,ry){
+  const grp=new THREE.Group();
+  const woodD=new THREE.MeshLambertMaterial({map:shopWoodTex(true)});
+  const stand=new THREE.Mesh(new THREE.BoxGeometry(0.95,0.55,0.62), woodD);
+  stand.position.y=0.275; stand.castShadow=stand.receiveShadow=true; grp.add(stand);
+  const body=new THREE.Mesh(new THREE.BoxGeometry(0.58,0.46,0.5),
+    new THREE.MeshLambertMaterial({color:0x35322e}));
+  body.position.y=0.78; body.castShadow=true; grp.add(body);
+  const tex=makeGameScreenTex();
+  const screen=new THREE.Mesh(new THREE.PlaneGeometry(0.43,0.32),
+    new THREE.MeshBasicMaterial({map:tex}));
+  screen.position.set(-0.05,0.80,0.253); grp.add(screen);
+  for(let i=0;i<2;i++){
+    const kn=new THREE.Mesh(new THREE.CylinderGeometry(0.02,0.02,0.015,8),
+      new THREE.MeshLambertMaterial({color:0x181614}));
+    kn.rotation.x=Math.PI/2; kn.position.set(0.20,0.84-i*0.1,0.253); grp.add(kn);
+  }
+  for(const a of [-0.45,0.3]){
+    const ant=new THREE.Mesh(new THREE.CylinderGeometry(0.006,0.006,0.42,6),
+      new THREE.MeshLambertMaterial({color:0x8a8a8a}));
+    ant.position.set(0.02+a*0.15,1.12,0); ant.rotation.z=a; grp.add(ant);
+  }
+  const fc=new THREE.Mesh(new THREE.BoxGeometry(0.3,0.07,0.22),
+    new THREE.MeshLambertMaterial({color:0xE8E2D4}));
+  fc.position.set(0,0.10,0.06); grp.add(fc);
+  const fcl=new THREE.Mesh(new THREE.BoxGeometry(0.3,0.05,0.22),
+    new THREE.MeshLambertMaterial({color:0x8E2F2F}));
+  fcl.position.set(0,0.16,0.06); grp.add(fcl);
+  for(const sx of [-0.36,0.36]){
+    const pad=new THREE.Mesh(new THREE.BoxGeometry(0.09,0.025,0.06),
+      new THREE.MeshLambertMaterial({color:0x8E2F2F}));
+    pad.position.set(sx,0.575,0.18); grp.add(pad);
+  }
+  const wire=new THREE.Mesh(new THREE.BoxGeometry(0.85,0.012,0.012),
+    new THREE.MeshLambertMaterial({color:0x2a2420}));
+  wire.position.set(0,0.028,0.26); grp.add(wire);
+  grp.position.set(x,0,z); grp.rotation.y=ry||0;
+  G.scene.add(grp);
 }
 // ---------- v44: постройка лавки-помещения ----------
 function makeShop(){
@@ -1459,10 +1531,10 @@ function makeShop(){
     const post=new THREE.Mesh(new THREE.BoxGeometry(0.12,2.15,0.34), woodD);
     post.position.set(dx,1.075,SHOP_ZF-0.17); post.castShadow=true; G.scene.add(post);
   }
-  // крыша (плита с свесом) — без коллизии, игрок ниже
-  const roof=new THREE.Mesh(new THREE.BoxGeometry(8.0,0.3,SHOP_ZF-SHOP_ZB+0.8),
+  // потолок комнаты (низ пролёта): тёмная плита в уровень простенка
+  const ceil=new THREE.Mesh(new THREE.BoxGeometry(STATION_BAY_X1-STATION_BAY_X0,0.3,SHOP_ZF-SHOP_ZB),
     new THREE.MeshLambertMaterial({color:0x3A352E}));
-  roof.position.set(34,SHOP_H+0.15,(SHOP_ZB+SHOP_ZF)/2); roof.castShadow=roof.receiveShadow=true; G.scene.add(roof);
+  ceil.position.set(34,SHOP_H-0.15,(SHOP_ZB+SHOP_ZF)/2); ceil.castShadow=ceil.receiveShadow=true; G.scene.add(ceil);
   // витрины-окна фасада: тёплое свечение с обеих сторон + рамы
   const wcv=document.createElement('canvas'); wcv.width=128; wcv.height=64;
   const wg=wcv.getContext('2d');
@@ -1474,10 +1546,10 @@ function makeShop(){
   wg.fillStyle='rgba(255,240,200,0.9)';
   for(let i=0;i<12;i++) wg.fillRect(Math.random()*128|0,Math.random()*22|0,3,3);
   const wtex=new THREE.CanvasTexture(wcv);
-  for(const wx of [31.65,36.35]){
+  for(const wx of [31.45,36.55]){
     const winIn=new THREE.Mesh(new THREE.PlaneGeometry(1.55,1.0),
       new THREE.MeshBasicMaterial({map:wtex}));
-    winIn.position.set(wx,1.95,SHOP_ZF-0.31); winIn.rotation.y=Math.PI; G.scene.add(winIn);
+    winIn.position.set(wx,1.95,SHOP_ZF-0.33); winIn.rotation.y=Math.PI; G.scene.add(winIn);
     const winOut=new THREE.Mesh(new THREE.PlaneGeometry(1.55,1.0),
       new THREE.MeshBasicMaterial({map:wtex}));
     winOut.position.set(wx,1.95,SHOP_ZF+0.015); G.scene.add(winOut);
@@ -1499,45 +1571,64 @@ function makeShop(){
   g.fillText('МАРУЯМА и КУРОГАНЭ',256,60);
   const sign=new THREE.Mesh(new THREE.PlaneGeometry(2.9,0.55),
     new THREE.MeshBasicMaterial({map:new THREE.CanvasTexture(cv)}));
-  sign.position.set(34,2.72,SHOP_ZF+0.005); G.scene.add(sign);
+  sign.position.set(34,2.78,SHOP_ZF+0.005); G.scene.add(sign);
   addBlade(G.scene, 35.35, 2.5, SHOP_ZF+0.35, Math.PI/2, '店', '#2a1a12', '#ffd98f', 1.5, 0.8);
+  // v63: аниме-плакаты Маруямы (картинки в assets/posters/) — 6 штук на
+  // СВОБОДНЫХ стенах: восток и запад между стеллажами, две узких у фасада
+  // (между витринами и дверью). Размер скорректирован по пропорциям
+  // картинки, центр ~1.8 — на уровне глаз; стеллажи/витрины/дверь не
+  // пересекаются (стеллажи: задний 30.7-37.3 до h 2.73, восток z -188.1..-184.5,
+  // запад z -187.9..-185.1; витрины x 30.68-32.23 и 35.78-37.33).
+  const posterLoader=new THREE.TextureLoader();
+  const POSTERS=[
+    // [файл, ширина, высота, позиция, поворот (лицом ВНУТРЬ комнаты)]
+    ['assets/posters/poster_1.jpg', 0.62, 0.62, [38.14, 1.80, -189.15], -Math.PI/2],
+    ['assets/posters/poster_3.png', 0.62, 0.62, [38.14, 1.80, -183.30], -Math.PI/2],
+    ['assets/posters/poster_2.png', 0.60, 0.60, [29.86, 1.80, -189.10],  Math.PI/2],
+    ['assets/posters/poster_5.jpg', 0.58, 0.61, [29.86, 1.80, -183.55],  Math.PI/2],
+    ['assets/posters/poster_4.png', 0.44, 0.66, [32.72, 1.78, -182.30],  Math.PI],
+    ['assets/posters/poster_6.png', 0.46, 0.64, [35.30, 1.78, -182.30],  Math.PI],
+  ];
+  for(const [src,w,h,pos,ry] of POSTERS){
+    posterLoader.load(src, (tex)=>{
+      tex.encoding=THREE.sRGBEncoding;
+      const m=new THREE.Mesh(new THREE.PlaneGeometry(w,h),
+        new THREE.MeshBasicMaterial({map:tex, color:0xd8d4cc}));
+      m.position.set(pos[0],pos[1],pos[2]); m.rotation.y=ry;
+      G.scene.add(m);
+    });
+  }
   // стеллажи: задняя стена (приставки+картриджи+коробки), восток (диски), запад (картриджи)
-  const backS=shelfUnit(34,-181.45,0,4.8,[0.52,1.14,1.76],0.42);
-  for(let i=0;i<5;i++) consoleBox(31.9+i*0.82,0.545,-181.45,0,
-    [0xE8E2D4,0x9a9aa4,0x2a2a30,0xE8E2D4,0x6a6a74][i], [0xB8352F,0x3a3a44,0x3a3a44,0x8E2F2F,0x3a3a44][i]);
-  cartRow(32.6,1.165,-181.5,0,12,0.085);
-  cartRow(35.6,1.165,-181.5,0,8,0.085);
-  gameBoxRow(34,1.785,-181.42,0,9,0.24);
-  const eastS=shelfUnit(37.32,-178.0,Math.PI/2,3.0,[1.0,1.6],0.4);
-  discRow(37.26,1.025,-178.2,0,14,0.019);
-  discRow(37.26,1.625,-177.7,0,14,0.019);
-  cartRow(37.26,1.025,-179.4,Math.PI/2,10,0.085);   // вдоль стеллажа (ось Z)
-  const westS=shelfUnit(30.48,-178.5,Math.PI/2,2.4,[1.05,1.65],0.38);
-  cartRow(30.54,1.075,-178.6,Math.PI/2,10,0.085);
-  gameBoxRow(30.54,1.675,-178.4,Math.PI/2,5,0.26);
-  // прилавок + касса
+  const backS=shelfUnit(34,-189.86,0,6.6,[0.52,1.14,1.76,2.38],0.42);
+  for(let i=0;i<6;i++) consoleBox(31.6+i*0.88,0.545,-189.86,0,
+    [0xE8E2D4,0x9a9aa4,0x2a2a30,0xE8E2D4,0x6a6a74,0xE8E2D4][i], [0xB8352F,0x3a3a44,0x3a3a44,0x8E2F2F,0x3a3a44,0xB8352F][i]);
+  cartRow(32.4,1.165,-189.9,0,12,0.085);
+  cartRow(35.6,1.165,-189.9,0,8,0.085);
+  gameBoxRow(34,1.785,-189.82,0,10,0.24);
+  cartRow(34,2.405,-189.9,0,14,0.085);
+  const eastS=shelfUnit(37.8,-186.3,Math.PI/2,3.6,[1.0,1.6,2.2],0.4);
+  discRow(37.74,1.025,-186.9,0,14,0.019);
+  discRow(37.74,1.625,-186.4,0,14,0.019);
+  discRow(37.74,2.225,-185.9,0,14,0.019);
+  cartRow(37.74,1.025,-188.0,Math.PI/2,10,0.085);   // вдоль стеллажа (ось Z)
+  const westS=shelfUnit(30.2,-186.5,Math.PI/2,2.8,[1.05,1.65,2.25],0.38);
+  cartRow(30.28,1.075,-187.2,Math.PI/2,10,0.085);
+  gameBoxRow(30.28,1.675,-186.9,Math.PI/2,5,0.26);
+  cartRow(30.28,2.255,-186.6,Math.PI/2,10,0.085);
+  // прилавок + касса (восточная стена, клерк за прилавком)
   const counter=new THREE.Mesh(new THREE.BoxGeometry(1.7,0.95,0.62), woodD);
-  counter.position.set(35.85,0.475,-177.55); counter.castShadow=counter.receiveShadow=true; G.scene.add(counter);
+  counter.position.set(35.9,0.475,-185.3); counter.castShadow=counter.receiveShadow=true; G.scene.add(counter);
   const ctop=new THREE.Mesh(new THREE.BoxGeometry(1.8,0.06,0.7),
     new THREE.MeshLambertMaterial({color:0x3a2f24}));
-  ctop.position.set(35.85,0.98,-177.55); ctop.castShadow=true; G.scene.add(ctop);
+  ctop.position.set(35.9,0.98,-185.3); ctop.castShadow=true; G.scene.add(ctop);
   const reg=new THREE.Mesh(new THREE.BoxGeometry(0.3,0.22,0.26),
     new THREE.MeshLambertMaterial({color:0x554a3e}));
-  reg.position.set(36.25,1.12,-177.6); reg.castShadow=true; G.scene.add(reg);
-  // CRT-телевизор в северо-восточном углу (экран виден от двери)
-  makeCRT(36.8,-181.0);
-  // плакаты
-  const p1=shopPoster(0.62,0.78,g2=>{
-    g2.fillStyle='#101426'; g2.fillRect(0,0,128,160);
-    g2.fillStyle='#3f8f3f';
-    for(let i=0;i<6;i++) g2.fillRect(10+i*18,120-i*10,16,i*10+8);
-    g2.fillStyle='#ffd479'; g2.fillRect(64,26,6,6); g2.fillRect(60,32,14,4);
-    g2.fillStyle='#e8ecf2'; g2.font='10px monospace';
-    g2.fillText('DAVINA',30,60); g2.fillText('QUEST',34,74);
-    g2.fillStyle='#c23a3a'; g2.fillText('1988',48,92);
-    g2.fillStyle='#caa96a'; g2.font='8px monospace'; g2.fillText('¥ 5 800',44,146);
-  });
-  p1.position.set(37.46,1.72,-179.9); p1.rotation.y=-Math.PI/2; G.scene.add(p1);
+  reg.position.set(36.3,1.12,-185.35); reg.castShadow=true; G.scene.add(reg);
+  // v50.1: телевизор вернулся в СВ-угол («телеящик вон в том углу» — призрак),
+  // плакат-«экран» p1 со стены снят (путал с экраном игры), а у аркадного
+  // автомата теперь ЖИВОЙ экран с идущей игрой (makeCabinet)
+  makeCRT(37.5,-188.9,-Math.PI/2);
+  // плакат на задней стене
   const p2=shopPoster(0.62,0.78,g2=>{
     g2.fillStyle='#1c1410'; g2.fillRect(0,0,128,160);
     g2.strokeStyle='#caa96a'; g2.strokeRect(4,4,120,152);
@@ -1549,40 +1640,40 @@ function makeShop(){
     }
     g2.fillStyle='#cfe3ff'; g2.font='8px monospace'; g2.fillText('FAMILY COMPUTER',16,132);
   });
-  p2.position.set(32.0,1.75,-181.6); G.scene.add(p2);
+  p2.position.set(32.0,1.75,-190.11); G.scene.add(p2);
   // свет: тёплая люстра, синий отсвет ТВ, лампа над аркадой, фонарь над дверью
-  const lampIn=new THREE.PointLight(0xffd9a0,1.05,12,1.7);
-  lampIn.position.set(34,2.8,-178.9); G.scene.add(lampIn);
+  const lampIn=new THREE.PointLight(0xffd9a0,1.15,13,1.7);
+  lampIn.position.set(34,3.4,-186.2); G.scene.add(lampIn);
   const cord=new THREE.Mesh(new THREE.CylinderGeometry(0.008,0.008,0.5,4),
     new THREE.MeshLambertMaterial({color:0x222222}));
-  cord.position.set(34,3.1,-178.9); G.scene.add(cord);
+  cord.position.set(34,3.75,-186.2); G.scene.add(cord);
   const bulb=new THREE.Mesh(new THREE.SphereGeometry(0.07,10,8),
     new THREE.MeshBasicMaterial({color:0xffe4b0}));
-  bulb.position.set(34,2.86,-178.9); G.scene.add(bulb);
+  bulb.position.set(34,3.46,-186.2); G.scene.add(bulb);
   const lampTV=new THREE.PointLight(0x9fc4ff,0.55,5,1.8);
-  lampTV.position.set(36.7,1.9,-180.5); G.scene.add(lampTV);
+  lampTV.position.set(37.4,2.0,-188.9); G.scene.add(lampTV);
   const lampCab=new THREE.PointLight(0xffd9a0,0.8,9,1.7);
-  lampCab.position.set(31.35,2.45,-180.4); G.scene.add(lampCab);
+  lampCab.position.set(31.1,2.55,-188.55); G.scene.add(lampCab);
   const lampDoor=new THREE.PointLight(0xffd9a0,0.8,10,1.7);
-  lampDoor.position.set(34,2.9,-175.2); G.scene.add(lampDoor);
+  lampDoor.position.set(34,3.6,-181.2); G.scene.add(lampDoor);
   const dbulb=new THREE.Mesh(new THREE.SphereGeometry(0.07,10,8),
     new THREE.MeshBasicMaterial({color:0xffe4b0}));
   dbulb.position.copy(lampDoor.position); G.scene.add(dbulb);
-  const dwire=new THREE.Mesh(new THREE.CylinderGeometry(0.008,0.008,0.75,4),
+  const dwire=new THREE.Mesh(new THREE.CylinderGeometry(0.008,0.008,1.0,4),
     new THREE.MeshLambertMaterial({color:0x222222}));
-  dwire.position.set(34,3.3,-175.2); G.scene.add(dwire);
+  dwire.position.set(34,4.1,-181.2); G.scene.add(dwire);
   // коллизии: стены (проём двери свободен), стеллажи, прилавок, тумба ТВ, аркада
   addCollider(SHOP_X0,SHOP_ZB,SHOP_X1,SHOP_ZB+0.28,SHOP_H);
   addCollider(SHOP_X0,SHOP_ZB,SHOP_X0+0.28,SHOP_ZF,SHOP_H);
   addCollider(SHOP_X1-0.28,SHOP_ZB,SHOP_X1,SHOP_ZF,SHOP_H);
   addCollider(SHOP_X0,SHOP_ZF-0.28,SHOP_DOOR_X0,SHOP_ZF,SHOP_H);
   addCollider(SHOP_DOOR_X1,SHOP_ZF-0.28,SHOP_X1,SHOP_ZF,SHOP_H);
-  addCollider(31.6,-181.72,36.4,-181.22,1.9);
-  addCollider(37.12,-179.55,37.54,-176.5,1.9);
-  addCollider(30.24,-179.75,30.68,-177.2,1.9);
-  addCollider(35.0,-177.9,36.7,-177.2,1.05);
-  addCollider(36.3,-181.4,37.3,-180.65,1.0);
-  addCollider(30.9,-181.2,31.8,-180.3,1.6);
+  addCollider(30.6,-190.1,37.4,-189.62,2.4);
+  addCollider(37.58,-188.12,38.02,-184.48,2.4);
+  addCollider(29.99,-187.92,30.41,-185.08,2.4);
+  addCollider(35.03,-185.65,36.77,-184.95,1.05);
+  addCollider(37.19,-189.4,37.81,-188.4,1.1);
+  addCollider(30.63,-188.91,31.27,-188.19,1.6);
   // снегу нельзя падать внутрь комнаты (купл roofY): updateSnow перехватит
   G.shopRect={x0:SHOP_X0,x1:SHOP_X1,z0:SHOP_ZB,z1:SHOP_ZF,roofY:SHOP_H+0.3};
 }
@@ -1594,9 +1685,14 @@ function makeCabinet(){
   const body=new THREE.Mesh(new THREE.BoxGeometry(0.62,1.55,0.68),
     new THREE.MeshLambertMaterial({color:0x2a2f3a}));
   body.position.y=0.775; body.castShadow=true; grp.add(body);
+  // v50.1: экран автомата ЖИВОЙ — на нём идёт «Davina Quest» (своя анимация),
+  // а не пустая заливка; экран чуть утоплен и обрамлён рамкой
+  const frame=new THREE.Mesh(new THREE.BoxGeometry(0.52,0.41,0.04),
+    new THREE.MeshLambertMaterial({color:0x14171e}));
+  frame.position.set(0,1.12,0.33); grp.add(frame);
   const screen=new THREE.Mesh(new THREE.PlaneGeometry(0.44,0.33),
-    new THREE.MeshBasicMaterial({color:0x9fd8ff}));
-  screen.position.set(0,1.12,0.35); grp.add(screen);
+    new THREE.MeshBasicMaterial({map:makeGameScreenTex()}));
+  screen.position.set(0,1.12,0.351); grp.add(screen);
   const deck=new THREE.Mesh(new THREE.BoxGeometry(0.5,0.1,0.3),
     new THREE.MeshLambertMaterial({color:0x3a4050}));
   deck.position.set(0,0.86,0.28); grp.add(deck);
@@ -1617,7 +1713,7 @@ function spawnGhost(){
     'О-о… живая девочка с кроличьими ушками. Прости старика, Давина: я сорок лет любовал покупателей — привычка и смерть не разлучили.',
     'Маруяма. Лавка моя — «Маруяма и Куроганэ». Куроганэ — напарник мой, Куросава… долгая история. Всё на полках: приставки, картриджи, диски.',
     'Говорят, я был красавцем в эпоху Сёва. Аритмия и налоги доконали всех, кроме осанки. Смотри — спина прямая: умер, и то красиво.',
-    'В углу — «Davina\'s Quest», 1988 год. Ни одна душа не сыграла. Экран зажигается без розетки — она ждала тебя, не меня.',
+    'У самой стены — «Davina\'s Quest», 1988 год. Ни одна душа не сыграла. Экран зажигается без розетки — она ждала тебя, не меня.',
     'А телеящик вон в том углу я сам приволок в 89-м — и он до сих пор играет. Сыграй и загадай своё, дорогое. Снег идёт — значит, я рядом.'
   ], v);
   if(!w) return;   // модель ещё не загрузилась — призрак подставится при следующем входе
@@ -1665,7 +1761,7 @@ function updateQuest(){
   const q=G.quest;
   if(q.stage===0){
     const dx=SHOP_DOOR[0]-pz.x, dz=SHOP_DOOR[1]-pz.z;
-    setObj('Найдите лавку «Маруяма и Куроганэ» — светится витринами у стены станции, север площади — '+Math.round(Math.hypot(dx,dz))+' м');
+    setObj('Найдите лавку «Маруяма и Куроганэ» в здании станции — восточное крыло, вход с площади — '+Math.round(Math.hypot(dx,dz))+' м');
     if(dx*dx+dz*dz<81){
       q.stage=1;
       questToast('Дверь лавки открыта… внутри — тёплый свет и запах старых картриджей', 5000);
@@ -1694,6 +1790,8 @@ function initQuest(){
   G.sparks=G.sparks||[];
   questHUD();
   makeShop();
+  // v50: пристройка-«коробка» перед станцией удалена — лавка встроена в пролёт
+  // восточного крыла станции (makeStation), фасад — общий со станцией
   makeCabinet();
   for(const [x,z] of SPARK_POS) G.sparks.push(makeSpark(x,z,false));
   G.quest.sparksTotal=G.sparks.length;
@@ -1705,8 +1803,414 @@ function initQuest(){
     'НАЖМИТЕ СТАРТ. Давина кладёт ладонь на тёплый джойстик — и лавка на миг полна звёзд.',
     'HIGH SCORE: MARUYAMA — 198 812. «С новым годом, players. Игра дождалась своего человека».'
   ]});
-  updSpk(); setObj('Ищите лавку у стены станции — витрины светятся');
+  updSpk(); setObj('Загляните в лавку в здании станции — восточное крыло, витрины светятся');
   G.quest.init=true;
+}
+
+// ============================================================
+// v48 ОЖИВЛЕНИЕ АКИХАБАРЫ: транспорт, зеваки, колядовщики,
+// коты/голуби/ворон, пар, городской реквизит, лавка в здании.
+// ============================================================
+// палитра волос (копия локальных констант buildCity — тут свой скоуп)
+const HAIR_BROWN=0xB98E5F, HAIR_DARK=0x5A5464, HAIR_BLOND=0xE0D29C,
+      HAIR_SILVER=0xB9BCC2, HAIR_RUST=0x99552E, HAIR_COAL=0x1D1D22,
+      HAIR_MOCHA=0x4A3426, HAIR_WALNUT=0x7A5230, HAIR_CARAMEL=0x9C6A3E;
+
+// ---------- процедуры: машина на петле ----------
+function makeCarMesh(kind){
+  const col = kind==='taxi'?0xd9a410 : kind==='van'?0x8a94a0 :
+              [0xc8ccd4,0x5a78a8,0x7a8a6a,0xb0b6c0][Math.floor(Math.random()*4)];
+  const grp=new THREE.Group();
+  const body=new THREE.Mesh(new THREE.BoxGeometry(1.72,0.52,3.9),
+    new THREE.MeshLambertMaterial({color:col}));
+  body.position.y=0.62; body.castShadow=true; grp.add(body);
+  const cab=new THREE.Mesh(new THREE.BoxGeometry(1.58,0.5,1.9),
+    new THREE.MeshLambertMaterial({color:0x2b3642}));
+  cab.position.set(0,1.1,kind==='van'?0.45:-0.15); cab.castShadow=true; grp.add(cab);
+  const wg=new THREE.CylinderGeometry(0.32,0.32,0.22,10); wg.rotateZ(Math.PI/2);
+  const wm=new THREE.MeshLambertMaterial({color:0x1c1e22});
+  for(const [wx,wz] of [[-0.82,1.25],[0.82,1.25],[-0.82,-1.25],[0.82,-1.25]]){
+    const wh=new THREE.Mesh(wg,wm); wh.position.set(wx,0.32,wz); grp.add(wh);
+  }
+  const hm=new THREE.MeshBasicMaterial({color:0xffe9b8});
+  const tm=new THREE.MeshBasicMaterial({color:0xd23a2a});
+  for(const sx of [-0.55,0.55]){
+    const h=new THREE.Mesh(new THREE.BoxGeometry(0.28,0.12,0.06),hm);
+    h.position.set(sx,0.62,1.96); grp.add(h);
+    const t=new THREE.Mesh(new THREE.BoxGeometry(0.28,0.12,0.06),tm);
+    t.position.set(sx,0.62,-1.96); grp.add(t);
+  }
+  if(kind==='taxi'){
+    const sign=new THREE.Mesh(new THREE.BoxGeometry(0.5,0.16,0.2),
+      new THREE.MeshBasicMaterial({color:0xe8e2c8}));
+    sign.position.set(0,1.42,-0.15); grp.add(sign);
+  }
+  return grp;
+}
+// левостороннее движение: на юг (+z) — восточная полоса x=+5.6, на север — x=-5.6
+function makeTraffic(){
+  const Z0=-145, Z1=245;
+  const spec=[
+    {x:5.6,  dir:1,  z:30,  spd:10.5, kind:'car'},
+    {x:5.6,  dir:1,  z:170, spd:9.0,  kind:'van'},
+    {x:-5.6, dir:-1, z:100, spd:11.0, kind:'car'},
+    {x:-5.6, dir:-1, z:-20, spd:8.5,  kind:'car'},
+    // такси у бордюра площади: подъезжает к станции, стоит, уезжает на юг
+    {x:8.2,  dir:1,  z:-150, spd:7.5, kind:'taxi', stopAt:-122, stopFor:6},
+  ];
+  for(const s of spec){
+    const grp=makeCarMesh(s.kind);
+    grp.position.set(s.x, 0.02, s.z);
+    grp.rotation.y = s.dir>0 ? 0 : Math.PI;
+    G.scene.add(grp);
+    const st={z:s.z, stop:0, didStop:false};
+    G.movers.push({update(dt){
+      if(st.stop>0){ st.stop-=dt; return; }
+      st.z += s.dir*s.spd*dt;
+      // такси: остановка у площади станции — ОДИН раз за круг
+      if(s.stopAt!==undefined && !st.didStop && s.dir>0 && st.z>s.stopAt){
+        st.didStop=true; st.stop=s.stopFor; grp.position.z=st.z=s.stopAt;
+      }
+      if(st.z>Z1){ st.z=Z0; st.didStop=false; }
+      if(st.z<Z0){ st.z=Z1; st.didStop=false; }
+      grp.position.z=st.z;
+    }});
+  }
+}
+
+// ---------- зеваки у витрин + парочки + мейд-кафе + турист ----------
+function addCrowdSpecs(){
+  peopleSpecs.push(
+    // отаку у витрин Радио Кайкан: стоят, разглядывают (lookAt на фасад)
+    {k:'npc_tatsumi', n:'Отаку Син', path:[[16.2,-118],[16.2,-102]], spd:0.55,
+     v:{h:1.70, male:1, cap:0x3A3430, style:'buzz', hs:{t3:0.75}, hsBackOff:1, noStrings:1,
+        lookAt:[-26,-110], pause:[2.5,4.5],
+        tints:[['HAIR',HAIR_COAL],['Tops_01_CLOTH',0x6B2230],['Bottoms_01_CLOTH',0x2E333A],
+               ['SKIN',0xE2C0A8]]},
+     dlg:'Там, в витрине — лимитка с первого сезона. Завтра поднимут цену в два раза. Всё, беру.'},
+    {k:'npc_saori', n:'Кейко', path:[[-16.2,-44],[-16.2,-56]], spd:0.5,
+     v:{h:1.52, cap:null, dress:1, style:'twin', muffs:0xE8D8EE,
+        lookAt:[-20,-50], pause:[3,5],
+        tints:[['HAIR',0x7A5A8A],['Onepiece',0xE8C8D8],['Bottoms_01_CLOTH',0x8A8A9A],
+               ['SKIN',0xEAD6C6]]},
+     dlg:'Фигурки из «Полярной звезды» вышли на прошлой неделе. Кот у них настоящий… то есть плюшевый. Хочу.'},
+    // турист: фотографирует Radio Kaikan (телефон в руке не рисуем — жест в диалоге)
+    {k:'npc_gaku', n:'Турист Дэн', path:[[10.5,-126],[13.5,-128]], spd:0.4,
+     v:{h:1.72, male:1, cap:null, style:'short', hs:{t3:0.8}, hsBackOff:1, noStrings:1,
+        lookAt:[-26,-136], pause:[4,7],
+        tints:[['HAIR',HAIR_MOCHA],['Tops_01_CLOTH',0xC05A3A],['Bottoms_01_CLOTH',0x5A5A66],
+               ['SKIN',0xE8C8B0]]},
+     dlg:'Простите… это и есть легендарный Радио Кайкан? Один кадр. Ещё один. Ладно, двадцать кадров.'},
+    // парочка на сочельник — идут рядом к ёлке у станции
+    {k:'npc_tatsumi', n:'Хироси', path:[[-14.3,8],[-14.3,44]], spd:0.8,
+     v:{h:1.71, male:1, cap:null, style:'short', hs:{t3:0.8}, hsBackOff:1, noStrings:1,
+        pause:[1.5,3],
+        tints:[['HAIR',HAIR_DARK],['Tops_01_CLOTH',0x4A6A5A],['Bottoms_01_CLOTH',0x3A3A44],
+               ['SKIN',0xE2C0A8]]},
+     dlg:null},
+    {k:'npc_saori', n:'Ай', path:[[-14.9,8],[-14.9,44]], spd:0.8,
+     v:{h:1.54, cap:null, dress:1, style:'long', hs:{t1:1.04,t2:1.08,t3:1.30},
+        scarf:0xC25A6A, pause:[1.5,3],
+        tints:[['HAIR',HAIR_RUST],['Onepiece',0xE8B8C0],['Bottoms_01_CLOTH',0x6A7898],
+               ['SKIN',0xEAD2C2]]},
+     dlg:'Сочельник в Токио — это как Рождество и свидание в одном. Курицу заказали? Мне KFC!'},
+    // мейд-кафе раздаёт флаеры у станции (контраст к инди-студии Масато из П-2)
+    {k:'npc_saori', n:'Мэй из «Неко Няна»', path:[[-8,-156],[-8,-166]], spd:0.35,
+     v:{h:1.50, cap:0x2A2A34, dress:1, style:'twin', muffs:0xE8E8F0,
+        lookAt:[0,-186], pause:[2,4],
+        tints:[['HAIR',HAIR_BLOND],['Onepiece',0x2A2A34],['Bottoms_01_CLOTH',0x3A3A44],
+               ['SKIN',0xEAD6C6],['FaceMouth',0xC26A7A]]},
+     dlg:'Мяу-привет! «Неко Няна» — у самой станции, омулет с котиком, мастер нарисует ваш заказ кетчупом. Сегодня — сочельник-се!'},
+  );
+}
+
+// ---------- колядовщики: четверо у переулка у лавки (сцена П-3) ----------
+const CAROLER_POS=[24.4,-167.2];
+function addCarolers(){
+  const base=[
+    {k:'npc_tsuba', n:'Аки',  h:1.18, cap:0x8A3A2E, off:[-0.6,0.4]},
+    {k:'npc_mio',   n:'Саки', h:1.14, cap:0x2E5A3E, off:[-0.2,1.0]},
+    {k:'npc_tsuba', n:'Рэн',  h:1.22, cap:0x3A4A6E, off:[0.5,0.3]},
+    {k:'npc_mio',   n:'Юта',  h:1.20, cap:0x6E3A4A, off:[1.0,0.9]},
+  ];
+  const dlg=[
+    '«В зале снежок, в лавке — огонёк…» — поют вразнобой, тянут друг друга за рукава.',
+    'Куроганэ-сан обещал монетки, если споём ХОРОШО. А плохо мы не умеем!',
+    'У Саки в кармане бубенцы, у Аки — флейта из камня. Говорят, он из амулета.'
+  ];
+  for(const c of base){
+    const px=CAROLER_POS[0]+c.off[0], pz=CAROLER_POS[1]+c.off[1];
+    peopleSpecs.push({k:c.k, n:c.n, path:[[px,pz],[px+0.14,pz+0.1],[px,pz]], spd:0.14,
+      v:{h:c.h, cap:c.cap, scarf:0xD8A24A,
+         tints:c.k==='npc_mio'
+           ?[['HAIR',HAIR_CARAMEL],['Onepiece',0xB88BC2],['Bottoms_01_CLOTH',0x5E4456],['SKIN',0xEAD2C2]]
+           :[['HAIR',HAIR_WALNUT],['Tops_01_CLOTH',0xC87A3A],['Bottoms_01_CLOTH',0x3A4160],['SKIN',0xE4C4AA]]},
+      dlg:dlg});
+  }
+  // бубенцы: раз в 6-12 с, если игрок рядом (DQ_SFX.bells в core.js)
+  const st={next:4};
+  G.movers.push({update(dt){
+    st.next-=dt;
+    if(st.next>0) return;
+    const px=G.player.pos;
+    const dx=px.x-CAROLER_POS[0], dz=px.z-CAROLER_POS[1];
+    if(dx*dx+dz*dz<11*11 && window.DQ_SFX){ DQ_SFX.bells(); st.next=6+Math.random()*6; }
+    else st.next=1.5;
+  }});
+}
+
+// ---------- коты (v49: 4 лапы, хвост-дуга прикреплён к крупу и изогнут) ----------
+function makeCat(x,z,y,ry,col){
+  const grp=new THREE.Group();
+  const bm=new THREE.MeshLambertMaterial({color:col});
+  const body=new THREE.Mesh(new THREE.SphereGeometry(0.12,10,8), bm);
+  body.scale.set(0.82,0.60,1.32); body.position.y=0.155; body.castShadow=true; grp.add(body);
+  const head=new THREE.Mesh(new THREE.SphereGeometry(0.075,10,8), bm);
+  head.position.set(0,0.245,0.15); grp.add(head);
+  for(const sx of [-0.04,0.04]){
+    const ear=new THREE.Mesh(new THREE.ConeGeometry(0.026,0.05,6), bm);
+    ear.position.set(sx,0.325,0.15); grp.add(ear);
+  }
+  for(const sx of [-0.03,0.03]){
+    const eye=new THREE.Mesh(new THREE.SphereGeometry(0.011,6,6),
+      new THREE.MeshBasicMaterial({color:0x9adf6a}));
+    eye.position.set(sx,0.25,0.215); grp.add(eye);
+  }
+  // лапы: четыре столбика от брюха до земли
+  const legG=new THREE.CylinderGeometry(0.021,0.017,0.11,8);
+  for(const [lx,lz] of [[-0.052,0.085],[0.052,0.085],[-0.052,-0.085],[0.052,-0.085]]){
+    const lg=new THREE.Mesh(legG,bm);
+    lg.position.set(lx,0.055,lz); lg.castShadow=true; grp.add(lg);
+  }
+  // хвост: дуга из изгибов (CatmullRom + Tube), база В крупе — не «отдельная палка»
+  const tailG=new THREE.Group();
+  tailG.position.set(0,0.13,-0.14);
+  const tailCur=new THREE.CatmullRomCurve3([
+    new THREE.Vector3(0,0,-0.02), new THREE.Vector3(0,0.07,-0.11),
+    new THREE.Vector3(0,0.17,-0.09), new THREE.Vector3(0,0.23,-0.02)]);
+  const tail=new THREE.Mesh(new THREE.TubeGeometry(tailCur,10,0.017,6), bm);
+  tailG.add(tail); grp.add(tailG);
+  grp.position.set(x,y,z); grp.rotation.y=ry;
+  G.scene.add(grp);
+  let t0=Math.random()*10;
+  G.movers.push({update(dt){
+    const t=(t0+=dt);
+    tailG.rotation.z=Math.sin(t*1.7)*0.22;   // хвост качается от основания
+    tailG.rotation.x=Math.sin(t*0.6)*0.08;
+    head.rotation.y=Math.sin(t*0.33)*0.7;
+    body.scale.y=0.60+Math.sin(t*1.1)*0.012; // дыхание
+  }});
+  return grp;
+}
+function addCats(){
+  makeCat(-16.35,-124.1, 0.66, 2.2, 0x4A4A50);   // на скамейке Чуо-дори
+  makeCat(-16.45,152.7, 2.02, -1.4, 0xE8E2D4);   // на автомате (тёплый верх)
+  makeCat(34.7,-175.3, 0.02, 2.6, 0x8A6A4A);     // у двери лавки Маруямы
+  makeCat(24.4,-171.6, 0.38, 0.4, 0x3A3E44);     // на коробках в переулке
+}
+
+// ---------- голуби у станции (клюют, взлетают от игрока) ----------
+function makePigeon(x,z){
+  const grp=new THREE.Group();
+  const bm=new THREE.MeshLambertMaterial({color:0x8a9099});
+  const body=new THREE.Mesh(new THREE.SphereGeometry(0.055,8,7), bm);
+  body.scale.set(0.8,0.9,1.25); body.position.y=0.075; grp.add(body);
+  const head=new THREE.Mesh(new THREE.SphereGeometry(0.032,8,7), bm);
+  head.position.set(0,0.155,0.06); grp.add(head);
+  const beak=new THREE.Mesh(new THREE.ConeGeometry(0.011,0.03,5),
+    new THREE.MeshLambertMaterial({color:0x4a4238}));
+  beak.rotation.x=Math.PI/2; beak.position.set(0,0.155,0.098); grp.add(beak);
+  grp.position.set(x,0,z); grp.rotation.y=Math.random()*6.28;
+  G.scene.add(grp);
+  const st={t:Math.random()*10, t0:0, mode:'peck', orig:[x,z], dir:[1,0]};
+  G.movers.push({update(dt){
+    st.t+=dt;
+    const px=G.player.pos;
+    if(st.mode==='peck'){
+      head.position.y=0.155+Math.max(0,Math.sin(st.t*3.1))*0.05;
+      if(px){
+        const dx=px.x-grp.position.x, dz=px.z-grp.position.z;
+        if(dx*dx+dz*dz<3.4*3.4){
+          st.mode='fly'; st.t0=st.t;
+          const l=Math.hypot(dx,dz)||1;
+          st.dir=[dx/l, dz/l];
+          st.start=[grp.position.x, grp.position.z];
+          grp.rotation.y=Math.atan2(st.dir[0], st.dir[1]);
+        }
+      }
+    } else if(st.mode==='fly'){
+      const k=Math.min(1,(st.t-st.t0)/1.4);
+      grp.position.x=st.start[0]+st.dir[0]*8*k;
+      grp.position.z=st.start[1]+st.dir[1]*8*k;
+      grp.position.y=Math.sin(k*Math.PI)*2.0;
+      if(k>=1){ st.mode='walk'; grp.position.y=0; }
+    } else { // 'walk': не спеша возвращается на своё место у станции
+      const dx=st.orig[0]-grp.position.x, dz=st.orig[1]-grp.position.z;
+      const d=Math.hypot(dx,dz);
+      if(d<0.15){ st.mode='peck'; grp.rotation.y=Math.random()*6.28; }
+      else {
+        grp.position.x+=dx/d*0.55*dt; grp.position.z+=dz/d*0.55*dt;
+        grp.rotation.y=Math.atan2(dx,dz);
+        head.position.y=0.155;
+      }
+    }
+  }});
+}
+function addPigeons(){
+  const spots=[[2,-158],[-3,-161],[5,-163],[-6,-156],[0,-153],[-2.5,-166]];
+  for(const [x,z] of spots) makePigeon(x,z);
+}
+
+// ---------- ворон на проводах у фонаря ----------
+function makeCrow(x,y,z){
+  const grp=new THREE.Group();
+  const bm=new THREE.MeshLambertMaterial({color:0x1a1c20});
+  const body=new THREE.Mesh(new THREE.SphereGeometry(0.085,8,7), bm);
+  body.scale.set(0.7,0.9,1.3); body.position.y=0; grp.add(body);
+  const head=new THREE.Mesh(new THREE.SphereGeometry(0.045,8,7), bm);
+  head.position.set(0,0.09,0.08); grp.add(head);
+  const beak=new THREE.Mesh(new THREE.ConeGeometry(0.014,0.045,5),
+    new THREE.MeshLambertMaterial({color:0x4a4a42}));
+  beak.rotation.x=Math.PI/2; beak.position.set(0,0.09,0.13); grp.add(beak);
+  grp.position.set(x,y,z);
+  G.scene.add(grp);
+  let t0=Math.random()*9;
+  G.movers.push({update(dt){
+    const t=(t0+=dt);
+    head.rotation.y=Math.sin(t*0.21)*0.9;
+    grp.rotation.z=Math.sin(t*1.1)*0.02;   // покачивание на проводе
+  }});
+}
+function addCrows(){
+  makeCrow(15.45, 5.86, -104.2);
+  makeCrow(-15.45, 5.86, 78.6);
+}
+
+// ---------- пар из люков/тележек (спрайты, без emissive земли) ----------
+function makeSteamTex(){
+  return canvasTex('steam',64,64,(g,w,h)=>{
+    const gr=g.createRadialGradient(w/2,h/2,2,w/2,h/2,w/2);
+    gr.addColorStop(0,'rgba(240,244,248,0.55)');
+    gr.addColorStop(0.6,'rgba(240,244,248,0.22)');
+    gr.addColorStop(1,'rgba(240,244,248,0)');
+    g.fillStyle=gr; g.fillRect(0,0,w,h);
+  });
+}
+function addSteamEmitters(spots){
+  const tex=makeSteamTex();
+  for(const [x,z,y,rate] of spots){
+    const sprites=[];
+    for(let i=0;i<3;i++){
+      const m=new THREE.SpriteMaterial({map:tex, transparent:true, depthWrite:false, opacity:0});
+      const s=new THREE.Sprite(m);
+      s.position.set(x,y,z); G.scene.add(s);
+      sprites.push({s, m, ph:i/3});
+    }
+    let t0=Math.random()*10;
+    G.movers.push({update(dt){
+      const t=(t0+=dt)*rate;
+      for(const it of sprites){
+        const p=(t+it.ph)%1;
+        it.s.position.set(x+Math.sin((t+it.ph)*5)*0.08, y+p*1.35, z+Math.cos((t+it.ph)*4)*0.06);
+        const sc=0.5+p*0.6;
+        it.s.scale.set(sc,sc,1);
+        it.m.opacity=Math.sin(Math.min(1,p*3)*Math.PI/2)*(1-p)*0.5;
+      }
+    }});
+  }
+}
+// люки на дороге + тележка такояки у переулка лавки
+function addSteam(){
+  addSteamEmitters([[0.5,-96,0.05,0.22],[6.5,18,0.05,0.18],[-6.5,64,0.05,0.2],[8.8,-121,0.05,0.15]]);
+  // тележка такояки: дым + тёплая жаровня (emissive, не освещает улицу)
+  const cart=new THREE.Group();
+  const bodyM=new THREE.Mesh(new THREE.BoxGeometry(1.0,0.85,0.62),
+    new THREE.MeshLambertMaterial({color:0x8a5a3a}));
+  bodyM.position.y=0.62; bodyM.castShadow=true; cart.add(bodyM);
+  const top=new THREE.Mesh(new THREE.BoxGeometry(1.04,0.06,0.66),
+    new THREE.MeshLambertMaterial({color:0x3a3e44}));
+  top.position.y=1.06; cart.add(top);
+  const grill=new THREE.Mesh(new THREE.BoxGeometry(0.7,0.03,0.4),
+    new THREE.MeshBasicMaterial({color:0x5a3822}));
+  grill.position.set(0,1.10,0.05); cart.add(grill);
+  const wheelG=new THREE.CylinderGeometry(0.12,0.12,0.06,8); wheelG.rotateZ(Math.PI/2);
+  for(const sx of [-0.4,0.4]){
+    const wh=new THREE.Mesh(wheelG, M.dark); wh.position.set(sx,0.12,0.28); cart.add(wh);
+  }
+  cart.position.set(28.7,0,-173.1); cart.rotation.y=0.5;
+  G.scene.add(cart);
+  addCollider(28.1,-173.6,29.3,-172.6,1.2);
+  addSteamEmitters([[28.55,-173.0,1.16,0.5],[28.85,-173.2,1.16,0.45]]);
+}
+
+// ---------- реквизит: урны, газета, банка, коробки ----------
+function makeBin(x,z,ry){
+  const grp=new THREE.Group();
+  const bm=new THREE.MeshLambertMaterial({color:0x3e5a44});
+  const body=new THREE.Mesh(new THREE.CylinderGeometry(0.26,0.22,0.78,10), bm);
+  body.position.y=0.39; body.castShadow=true; grp.add(body);
+  const rim=new THREE.Mesh(new THREE.CylinderGeometry(0.28,0.28,0.06,10),
+    new THREE.MeshLambertMaterial({color:0x2c3e33}));
+  rim.position.y=0.78; grp.add(rim);
+  const bag=new THREE.Mesh(new THREE.SphereGeometry(0.15,8,6),
+    new THREE.MeshLambertMaterial({color:0x24262a}));
+  bag.scale.y=0.55; bag.position.y=0.86; grp.add(bag);
+  grp.position.set(x,0,z); grp.rotation.y=ry;
+  G.scene.add(grp);
+  addCollider(x-0.32,z-0.32,x+0.32,z+0.32,1);
+}
+function makeNewspaper(x,y,z,ry){
+  if(!window.NEWS_TEX){
+    window.NEWS_TEX=canvasTex('paper',64,64,(g,w,h)=>{
+      g.fillStyle='#e8e4da'; g.fillRect(0,0,w,h);
+      g.fillStyle='#8a8a86';
+      for(let c=0;c<3;c++) for(let i=0;i<9;i++) g.fillRect(6+c*20, 5+i*6, 15, 2);
+    });
+  }
+  const m=new THREE.Mesh(new THREE.BoxGeometry(0.30,0.008,0.42),
+    new THREE.MeshLambertMaterial({map:window.NEWS_TEX}));
+  m.position.set(x,y+0.004,z); m.rotation.y=ry; m.rotation.z=0.03;
+  m.receiveShadow=true;
+  G.scene.add(m);
+}
+function makeCan(x,z){
+  const m=new THREE.Mesh(new THREE.CylinderGeometry(0.033,0.033,0.09,8),
+    new THREE.MeshLambertMaterial({color:0xb8bcc2}));
+  m.rotation.z=Math.PI/2; m.rotation.y=Math.random()*3;
+  m.position.set(x,0.036,z);
+  G.scene.add(m);
+}
+function makeCardboard(x,z,ry){
+  const bm=new THREE.MeshLambertMaterial({color:0xa8845c});
+  const b1=new THREE.Mesh(new THREE.BoxGeometry(0.52,0.36,0.42), bm);
+  b1.position.set(x,0.18,z); b1.rotation.y=ry; b1.castShadow=true; G.scene.add(b1);
+  const b2=new THREE.Mesh(new THREE.BoxGeometry(0.44,0.30,0.36), bm);
+  b2.position.set(x+0.08,0.51,z-0.04); b2.rotation.y=ry+0.5; b2.castShadow=true; G.scene.add(b2);
+  addCollider(x-0.4,z-0.4,x+0.4,z+0.4,0.7);
+}
+function addStreetProps(){
+  // урны: у автоматов, на площади, у переулка лавки, на Ясукуни
+  makeBin(17.0,61.2,0.4); makeBin(-16.8,151.0,1.2); makeBin(12.0,-159.0,0.2);
+  makeBin(25.6,-172.4,0.7); makeBin(-60.4,-38.4,0.1);
+  // газета: забыта на скамейке и у входа станции; банка мимо урны
+  makeNewspaper(16.35,0.65,-124.0,1.1);
+  makeNewspaper(-16.55,0.47,20.2,2.0);
+  makeNewspaper(2.6,0.07,-176.6,0.4);
+  makeCan(-16.35,150.4); makeCan(16.9,62.1); makeCan(25.2,-171.2);
+  // коробки в переулке у лавки (тёплое место кота)
+  makeCardboard(24.5,-170.6,0.5);
+}
+
+// ---------- сборка оживления ----------
+function buildLiveliness(){
+  makeTraffic();
+  addCrowdSpecs();
+  addCarolers();
+  addCats();
+  addPigeons();
+  addCrows();
+  addSteam();
+  addStreetProps();
 }
 
 // ---------- BOOT ----------
@@ -1721,6 +2225,7 @@ function initQuest(){
   initPlayer();
   buildCity();
   initQuest();
+  buildLiveliness();
   loadPersonas(()=>{
     // люди добавляются после загрузки моделей
     peopleSpecs.forEach(s=>makePerson(s.k,s.n,s.path,s.spd,s.dlg,s.v));

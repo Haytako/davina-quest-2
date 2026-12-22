@@ -413,11 +413,16 @@ function updatePlayer(dt){
   const ty = ny + 1.52;
   const cosP=Math.cos(G.pitch), sinP=Math.sin(G.pitch);
   const fx=Math.sin(G.yaw), fz=Math.cos(G.yaw);
+  const SR=G.shopRect;
+  // v50: в помещении лавки орбита короче (комната тесная — длинный луч
+  // только дёргал камеру между «заблокировано/не заблокировано»)
+  const inShop = SR && nx>SR.x0-0.3 && nx<SR.x1+0.3 && nz>SR.z0-0.3 && nz<SR.z1+0.3;
   const camY = ty - sinP*4.7 + 0.25;
   const camX = nx + fx*cosP*4.7;
   const camZ = nz + fz*cosP*4.7;
   let cd = 4.7;
-  for(const dTry of [4.7,3.4,2.3]){
+  const dTries = inShop ? [3.0,2.3,1.6] : [4.7,3.4,2.3];
+  for(const dTry of dTries){
     const x = nx + fx*Math.cos(G.pitch)*dTry;
     const z = nz + fz*Math.cos(G.pitch)*dTry;
     const y = ty - sinP*dTry + 0.25;
@@ -425,15 +430,15 @@ function updatePlayer(dt){
     for(const c of G.colliders){
       if(y < c.top && x>c.minX-0.35 && x<c.maxX+0.35 && z>c.minZ-0.35 && z<c.maxZ+0.35){ blocked=true; break; }
     }
-    if(!blocked || dTry===2.3){ cd=dTry; break; }
+    if(!blocked && inShop && (x<SR.x0+0.5 || x>SR.x1-0.5 || z<SR.z0+0.5 || z>SR.z1-0.5 || y>SR.roofY-0.35)) blocked=true;
+    if(!blocked || dTry===dTries[dTries.length-1]){ cd=dTry; break; }
   }
   let cx = nx + fx*Math.cos(G.pitch)*cd;
   let cz = nz + fz*Math.cos(G.pitch)*cd;
   let cy = Math.max(ty - sinP*cd + 0.25, groundAt(cx,cz)+0.4);
   // v44: игрок в помещении (лавка) — камеру не выпускаем сквозь стены/дверь:
   // зажимаем во внутренний объём комнаты (будущие интерьеры зададут свой rect)
-  const SR=G.shopRect;
-  if(SR && nx>SR.x0-0.3 && nx<SR.x1+0.3 && nz>SR.z0-0.3 && nz<SR.z1+0.3){
+  if(inShop){
     const m=0.55;
     cx=Math.min(SR.x1-0.28-m, Math.max(SR.x0+0.28+m, cx));
     cz=Math.min(SR.z1-0.28-m, Math.max(SR.z0+0.28+m, cz));
@@ -540,15 +545,19 @@ function loadPersonas(done){
   // тело/причёска/одежда (купол-«скальп» в файле — без лысых макушек)
   const PERSONA_KEYS=['davina','npc_tatsumi','npc_gaku','npc_saori',
                       'npc_maruyama','npc_tomo','npc_mina','npc_jun',
-                      'npc_tsuba','npc_mio'];
+                      'npc_tsuba','npc_mio','npc_kenji','npc_rei','npc_daichi'];
   const names=PERSONA_KEYS.filter(k=>DQ_ASSETS[k]);
   let left=names.length;
   G.personas={}; G.personaAnims={};
   names.forEach(key=>{
     dpLoadGLB(key, gltf=>{
-      // v42: маркер запечённых весов (dpBake) — davina_proc пропустит рантайм-фиксы
-      if(gltf.asset && gltf.asset.extras && gltf.asset.extras.dpBake) window.DPBAKED=true;
       const root=gltf.scene;
+      // v42: маркер запечённых весов (dpBake) — davina_proc пропустит рантайм-фиксы.
+      // v51: маркер ПЕР-МОДЕЛИ (root.userData), а не глобальный DPBAKED:
+      // глобальный зависел от порядка загрузки (кто первый — у того и правила),
+      // из-за чего NPC чинились «по-разному» между запусками
+      if(gltf.asset && gltf.asset.extras && gltf.asset.extras.dpBake) root.userData.dpBaked=true;
+      if(gltf.asset && gltf.asset.extras && gltf.asset.extras.dpFactory) root.userData.dpFactory=true;
       const box=new THREE.Box3().setFromObject(root);
       const h=Math.max(0.001, box.max.y-box.min.y);
       root.scale.setScalar(1.72/h);
@@ -640,12 +649,13 @@ function applyPersonaVariant(obj, v){
       const m2=m.clone();                       // материалы НЕ разделять между NPC
       // v37: группы материалов гасим точечно (Material.visible) — модель
       // декомпозирована по материалам, сокрытие меша целиком било по лишнему
-      if(nm.indexOf('Accessory_Rabbit')>=0) m2.visible=false;   // ушки/хвост — только у Давины
+      if(nm.indexOf('Accessory_Rabbit')>=0 && !(root.userData&&root.userData.dpFactory)) m2.visible=false;   // ушки/хвост — только у Давины
       // v44: мужская стрижка И собранные причёски — без длинных прядей сзади
       if((v.male || v.hsBackOff) && nm.indexOf('HairBack')>=0) m2.visible=false;
       if((v.male||v.old) && nm.indexOf('Onepiece')>=0) m2.visible=false; // мужчины/старик без платья: куртка+штаны
-      if(v.noHoodie && nm.indexOf('Tops_01')>=0) m2.visible=false;       // без худи
-      if(v.dress && nm.indexOf('Tops_01')>=0) m2.visible=false;          // v44: платье (Onepiece виден)
+      // v51: правила noHoodie/dress («спрятать Tops_01») УДАЛЕНЫ — фабричные
+      // модели одеты по-своему (Tops_01 — единственный верх); скрытие оставляло
+      // NPC с голым торсом и T-позой рук («нет руки у всех»)
       for(const t of tints){
         if(nm.indexOf(t[0])>=0){
           if(/HAIR|FaceBrow/.test(nm)){         // v37: волосы/брови — ТОЧНЫЙ цвет
@@ -826,6 +836,7 @@ function tick(dt){
   if(G.mixer) G.mixer.update(dt);
   for(const w of G.walkers) w.update(dt);
   for(const m of G.movers) m.update(dt);
+  if(window.DQ_SFX) DQ_SFX.update(dt);
   G.renderer.render(G.scene, G.camera);
   G.stats.draw=G.renderer.info.render.calls;
   G.stats.tris=G.renderer.info.render.triangles;
@@ -836,11 +847,70 @@ function animate(){
   tick(Math.min(0.05, G.clock.getDelta()));
 }
 
+// ---------- v48: ЗВУКОВОЙ СЛОЙ (WebAudio, процедурный — без ассетов) ----------
+// Поезд: замкнутый шум через bandpass, громкость по дистанции до состава
+// (G.trainX выставляет makeTrain в city.js). Бубенцы колядовщиков и «кто-то
+// рядом» — короткие процедурные пинги. Старт — по первому клику (autoplay).
+const DQ_SFX=(function(){
+  let ctx=null, master=null, trainG=null, trainF=null, ready=false;
+  function ensure(){
+    if(ready) return;
+    const AC=window.AudioContext||window.webkitAudioContext;
+    if(!AC) return;
+    ctx=new AC();
+    master=ctx.createGain(); master.gain.value=0.42; master.connect(ctx.destination);
+    // шумовой буфер (коричневый шум — низкий гул)
+    const len=ctx.sampleRate*2, buf=ctx.createBuffer(1,len,ctx.sampleRate);
+    const d=buf.getChannelData(0); let last=0;
+    for(let i=0;i<len;i++){ const w=Math.random()*2-1; last=(last+0.02*w)/1.02; d[i]=last*3.2; }
+    // поезд: шум -> bandpass -> gain
+    const src=ctx.createBufferSource(); src.buffer=buf; src.loop=true;
+    trainF=ctx.createBiquadFilter(); trainF.type='bandpass';
+    trainF.frequency.value=120; trainF.Q.value=0.8;
+    trainG=ctx.createGain(); trainG.gain.value=0;
+    src.connect(trainF); trainF.connect(trainG); trainG.connect(master);
+    src.start();
+    ready=true;
+  }
+  function ping(freq, vol, dur, when){
+    if(!ready) return;
+    const o=ctx.createOscillator(), g=ctx.createGain();
+    o.type='sine'; o.frequency.value=freq;
+    g.gain.setValueAtTime(vol, ctx.currentTime+when);
+    g.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime+when+dur);
+    o.connect(g); g.connect(master);
+    o.start(ctx.currentTime+when); o.stop(ctx.currentTime+when+dur+0.05);
+  }
+  const PENTA=[659,784,880,988,1175];
+  return {
+    ensure,
+    resume(){ if(ctx&&ctx.state==='suspended') ctx.resume(); },
+    bells(){ // бубенцы колядовщиков: россыпь высоких пингов
+      for(let i=0;i<7;i++) ping(PENTA[Math.floor(Math.random()*PENTA.length)],
+        0.05+Math.random()*0.05, 0.5+Math.random()*0.3, i*0.09+Math.random()*0.05);
+    },
+    chime(){ ping(880,0.10,1.2,0); ping(1320,0.06,1.0,0.12); },
+    update(dt){
+      if(!ready||!trainG) return;
+      if(ctx.state==='suspended') return;
+      // поезд: гул по дистанции (состав на z≈-206, едет по x)
+      if(typeof G.trainX==='number'){
+        const dx=G.trainX-G.player.pos.x, dz=(G.player.pos.z+206);
+        const dist=Math.hypot(dx,dz*0.8);
+        const v=Math.max(0, 1-dist/110);
+        trainG.gain.value=v*v*0.30;
+        trainF.frequency.value=110+Math.abs(dx)*0.15;
+      }
+    }
+  };
+})();
+
 // ---------- старт/пауза ----------
 function startGame(){
   document.getElementById('overlay').style.display='none';
   document.getElementById('hint').style.display='block';
   document.body.requestPointerLock && document.body.requestPointerLock();
+  if(window.DQ_SFX){ DQ_SFX.ensure(); DQ_SFX.resume(); }
   const b=document.getElementById('banner');
   b.style.opacity=1;
   clearTimeout(G._bt); G._bt=setTimeout(()=>{ b.style.opacity=0; }, 5200);

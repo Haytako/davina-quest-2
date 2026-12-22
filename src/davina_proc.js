@@ -429,6 +429,55 @@ function dpSewSeams(root){
 // это рвало обувь и штанины; шаг Давины задушен (v34) и цел. Теперь все ходят
 // одной процедурой с одними амплитудами. DP — ссылка на «активный» инстанс
 // для хелперов dpSet/dpProbe; каждый update/init переключает её на себя.
+// v58: защита юкаты Давины (шимп между ног):
+// 1) кости J_Sec_*_Skirt* — масштаб принудительно 1 (сбитый масштаб тянет
+//    подол в землю), позиция/поводок НЕ трогаются (rest из файла);
+// 2) вершины подола с нулевой суммой весов ИЛИ ниже щиколоток (Y<0.08)
+//    перепривязываются к ближайшей кости бедра/голени и поднимаются до
+//    нижнего края подола (Y=0.14) — острый «шип» исчезает.
+function dpFixYukata(root){
+  root.traverse(o=>{
+    if(!o.isSkinnedMesh || !o.geometry || !o.skeleton) return;
+    if(o.geometry._dpYukataFixed) return;
+    o.geometry._dpYukataFixed=true;
+    // v60: правило действует ТОЛЬКО на юкату (Tops_01_CLOTH_*). Прежний
+    // «слепой» подъём Y<0.08 затягивал в подол ступни (Body_00_SKIN, Y от
+    // 0.010) и гэту (Shoes_01_CLOTH, Y 0.000..0.067) — ноги оставались
+    // босыми, обувь исчезала. Теперь обувь и кожа не трогаются вовсе,
+    // а подол юкаты (CLOTH_01, кромка 0.112) чинится как в v58 — «шип»
+    // между ног остаётся вылеченным.
+    const matsY=Array.isArray(o.material)?o.material:[o.material];
+    if(!matsY.some(m=>/Tops_01_CLOTH/.test((m&&m.name)||''))) return;
+    const g=o.geometry, p=g.attributes.position,
+          si=g.attributes.skinIndex, sw=g.attributes.skinWeight;
+    if(!si||!sw) return;
+    const bn=o.skeleton.bones.map(b=>b.name||'');
+    const iUL=bn.indexOf('J_Bip_L_UpperLeg'), iLL=bn.indexOf('J_Bip_L_LowerLeg'),
+          iUR=bn.indexOf('J_Bip_R_UpperLeg'), iLR=bn.indexOf('J_Bip_R_LowerLeg'),
+          iH=bn.indexOf('J_Bip_C_Hips');
+    if(iUL<0||iLL<0) return;
+    let nfix=0;
+    for(let i=0;i<p.count;i++){
+      const ws=sw.array[i*4]+sw.array[i*4+1]+sw.array[i*4+2]+sw.array[i*4+3];
+      const y=p.getY(i);
+      if(ws<0.01 || y<0.08){
+        const x=p.getX(i);
+        let bi=iH;                                   // центр — бедро
+        if(x> 0.02) bi=(y>0.30||iLL<0)?iUL:iLL;      // левая половина
+        if(x<-0.02) bi=(y>0.30||iLR<0)?iUR:iLR;      // правая половина
+        si.array[i*4]=bi; si.array[i*4+1]=si.array[i*4+2]=si.array[i*4+3]=0;
+        sw.array[i*4]=1;  sw.array[i*4+1]=sw.array[i*4+2]=sw.array[i*4+3]=0;
+        if(y<0.14) p.setY(i, 0.14);
+        nfix++;
+      }
+    }
+    if(nfix){
+      p.needsUpdate=true; si.needsUpdate=true; sw.needsUpdate=true;
+      console.log('dpFixYukata: вершин перепривязано/поднято:', nfix);
+    }
+  });
+}
+
 function makeProcAnim(root, anims){
   const inst={
     on:false, bones:{}, rest:{}, t:0, phase:0, moveBlend:0, runBlend:0, airBlend:0,
@@ -445,7 +494,11 @@ function makeProcAnim(root, anims){
   // при загрузке). Рантайм-фиксы весов пропускаем — иначе soften масштабировал
   // бы подол второй раз. v43: dpExtendHem тоже запечён в геометрию файла —
   // тоже под флагом (старые GLB без маркера по-прежнему удлиняются кодом).
-  if(!window.DPBAKED){
+  // v51: пер-модельный маркер (root.userData.dpBaked/dpFactory) вместо
+  // глобального DPBAKED — рантайм-хирургия больше не зависит от порядка
+  // загрузки моделей; фабричные GLB уже несут правильные веса в файле
+  const DP_BAKED = (root.userData && (root.userData.dpBaked || root.userData.dpFactory)) || window.DPBAKED;
+  if(!DP_BAKED){
     dpFixClothWeights(root);   // v41: правила весов (подол — мягкий градиент)
     dpFixStraps(root);         // v40: ремешки на свою ногу
     dpSewSeams(root);          // v41: СШИВКА разошедшихся швов
@@ -461,6 +514,19 @@ function makeProcAnim(root, anims){
     b.quaternion.copy(DP.rest[b.name].q);
     b.position.copy(DP.rest[b.name].p);
   }
+  // v58: кости юбки юкаты — масштаб=1, rest из файла; привязка стороны к
+  // своему бедру (UpperLeg) для плавного покадрового ведения
+  DP.skirt=[];
+  for(const b of B._list){
+    if(!/J_Sec_.*Skirt/.test(b.name||'')) continue;
+    if(Math.abs(b.scale.x-1)>1e-4||Math.abs(b.scale.y-1)>1e-4||Math.abs(b.scale.z-1)>1e-4){
+      console.warn('dpFixYukata: scale сбит -> 1:', b.name, b.scale.x.toFixed(3));
+      b.scale.set(1,1,1);
+    }
+    DP.skirt.push({n:b.name, node:b,
+      ul:(DP.rest[b.name].p.x>=0)?'J_Bip_L_UpperLeg':'J_Bip_R_UpperLeg'});
+  }
+  dpFixYukata(root);
   // 2) пальцы: статический расслабленный курс запекается В rest (кисти в
   //    перчатках торчат из рукавов — T-поза с растопыренными пальцами недопустима).
   //    ПОВЕРХ курса — мягкий дожим Index/Middle/Ring/Little ~13°/13°/10° вдоль
@@ -859,6 +925,18 @@ function makeProcAnim(root, anims){
     for(let i=0;i<e.chain.length;i++){
       const nm=e.chain[i]; if(!DP.rest[nm]) continue;
       n=dpSet(nm); if(n) dpMul(n,e.axC.ax,e.axC.s*e.ang*(1.0-i*0.3));
+    }
+  }
+  // v58: юбка юкаты — плавная привязка к бёдрам: rest ⊗ 25% дельты UpperLeg.
+  // Кость юбки больше НИКОГДА не уходит в самостоятельный поворот к земле.
+  if(DP.skirt && DP.skirt.length){
+    const idq=new THREE.Quaternion();
+    for(const s of DP.skirt){
+      const ulN=DP.bones[s.ul], rul=DP.rest[s.ul], rs=DP.rest[s.n];
+      if(!ulN||!rul||!rs) continue;
+      const delta=ulN.quaternion.clone().multiply(rul.q.clone().invert());
+      const q=rs.q.clone().multiply(idq.clone().slerp(delta, 0.25));
+      s.node.quaternion.copy(q);
     }
   }
   };

@@ -7167,6 +7167,31 @@ function makeShop(){
     new THREE.MeshBasicMaterial({map:new THREE.CanvasTexture(cv)}));
   sign.position.set(34,2.78,SHOP_ZF+0.005); G.scene.add(sign);
   addBlade(G.scene, 35.35, 2.5, SHOP_ZF+0.35, Math.PI/2, '店', '#2a1a12', '#ffd98f', 1.5, 0.8);
+  // v63: аниме-плакаты Маруямы (картинки в assets/posters/) — 6 штук на
+  // СВОБОДНЫХ стенах: восток и запад между стеллажами, две узких у фасада
+  // (между витринами и дверью). Размер скорректирован по пропорциям
+  // картинки, центр ~1.8 — на уровне глаз; стеллажи/витрины/дверь не
+  // пересекаются (стеллажи: задний 30.7-37.3 до h 2.73, восток z -188.1..-184.5,
+  // запад z -187.9..-185.1; витрины x 30.68-32.23 и 35.78-37.33).
+  const posterLoader=new THREE.TextureLoader();
+  const POSTERS=[
+    // [файл, ширина, высота, позиция, поворот (лицом ВНУТРЬ комнаты)]
+    ['assets/posters/poster_1.jpg', 0.62, 0.62, [38.14, 1.80, -189.15], -Math.PI/2],
+    ['assets/posters/poster_3.png', 0.62, 0.62, [38.14, 1.80, -183.30], -Math.PI/2],
+    ['assets/posters/poster_2.png', 0.60, 0.60, [29.86, 1.80, -189.10],  Math.PI/2],
+    ['assets/posters/poster_5.jpg', 0.58, 0.61, [29.86, 1.80, -183.55],  Math.PI/2],
+    ['assets/posters/poster_4.png', 0.44, 0.66, [32.72, 1.78, -182.30],  Math.PI],
+    ['assets/posters/poster_6.png', 0.46, 0.64, [35.30, 1.78, -182.30],  Math.PI],
+  ];
+  for(const [src,w,h,pos,ry] of POSTERS){
+    posterLoader.load(src, (tex)=>{
+      tex.encoding=THREE.sRGBEncoding;
+      const m=new THREE.Mesh(new THREE.PlaneGeometry(w,h),
+        new THREE.MeshBasicMaterial({map:tex, color:0xd8d4cc}));
+      m.position.set(pos[0],pos[1],pos[2]); m.rotation.y=ry;
+      G.scene.add(m);
+    });
+  }
   // стеллажи: задняя стена (приставки+картриджи+коробки), восток (диски), запад (картриджи)
   const backS=shelfUnit(34,-189.86,0,6.6,[0.52,1.14,1.76,2.38],0.42);
   for(let i=0;i<6;i++) consoleBox(31.6+i*0.88,0.545,-189.86,0,
