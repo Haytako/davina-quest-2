@@ -7174,14 +7174,17 @@ function makeShop(){
   // пересекаются (стеллажи: задний 30.7-37.3 до h 2.73, восток z -188.1..-184.5,
   // запад z -187.9..-185.1; витрины x 30.68-32.23 и 35.78-37.33).
   const posterLoader=new THREE.TextureLoader();
+  // v64: ВСЕ 6 плакатов на ЗАДНЕЙ СТЕНЕ ВЫШЕ стеллажа (стеллаж до 2.73,
+  // стена до 4.2): x 31.0..37.0, центр y=3.0 — из любой точки комнаты
+  // ничего их не перекрывает (боковые стеллажи и витрины ниже по высоте).
   const POSTERS=[
     // [файл, ширина, высота, позиция, поворот (лицом ВНУТРЬ комнаты)]
-    ['assets/posters/poster_1.jpg', 0.62, 0.62, [38.14, 1.80, -189.15], -Math.PI/2],
-    ['assets/posters/poster_3.png', 0.62, 0.62, [38.14, 1.80, -183.30], -Math.PI/2],
-    ['assets/posters/poster_2.png', 0.60, 0.60, [29.86, 1.80, -189.10],  Math.PI/2],
-    ['assets/posters/poster_5.jpg', 0.58, 0.61, [29.86, 1.80, -183.55],  Math.PI/2],
-    ['assets/posters/poster_4.png', 0.44, 0.66, [32.72, 1.78, -182.30],  Math.PI],
-    ['assets/posters/poster_6.png', 0.46, 0.64, [35.30, 1.78, -182.30],  Math.PI],
+    ['assets/posters/poster_1.jpg', 0.62, 0.62, [31.00, 3.00, -190.24], 0],
+    ['assets/posters/poster_3.png', 0.62, 0.62, [32.20, 3.00, -190.24], 0],
+    ['assets/posters/poster_2.png', 0.60, 0.60, [33.40, 3.00, -190.24], 0],
+    ['assets/posters/poster_5.jpg', 0.58, 0.61, [34.60, 3.00, -190.24], 0],
+    ['assets/posters/poster_4.png', 0.44, 0.66, [35.70, 3.00, -190.24], 0],
+    ['assets/posters/poster_6.png', 0.46, 0.64, [36.90, 3.00, -190.24], 0],
   ];
   for(const [src,w,h,pos,ry] of POSTERS){
     posterLoader.load(src, (tex)=>{
