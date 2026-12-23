@@ -4930,7 +4930,8 @@ function dpVRoidFit(key, root){
       if(r===1){
         dy=-0.020*(1-_ss(0.95,1.30,y));
         di=0.003;
-        if(longTop) dr=0.030*(1-_ss(0.45,0.95,y));
+        // v70: усилено для разрывов Кайто/Дайти при глубоком шаге
+        if(longTop) dr=0.040*(1-_ss(0.50,1.00,y));
       } else {
         dy=-0.012*(1-_ss(0.45,0.72,y));
         di=0.004;
@@ -5312,6 +5313,7 @@ function tick(dt){
   if(G.mixer) G.mixer.update(dt);
   for(const w of G.walkers) w.update(dt);
   for(const m of G.movers) m.update(dt);
+  if(window.DQ_SCN) DQ_SCN.update(dt);   // v70: сцены — камера/актёры/субтитры
   if(window.DQ_SFX) DQ_SFX.update(dt);
   G.renderer.render(G.scene, G.camera);
   G.stats.draw=G.renderer.info.render.calls;
@@ -5328,7 +5330,8 @@ function animate(){
 // (G.trainX выставляет makeTrain в city.js). Бубенцы колядовщиков и «кто-то
 // рядом» — короткие процедурные пинги. Старт — по первому клику (autoplay).
 const DQ_SFX=(function(){
-  let ctx=null, master=null, trainG=null, trainF=null, ready=false;
+  let ctx=null, master=null, trainG=null, trainF=null, windG=null, ready=false,
+      musT=3.5, musPhase=0;
   function ensure(){
     if(ready) return;
     const AC=window.AudioContext||window.webkitAudioContext;
@@ -5346,6 +5349,14 @@ const DQ_SFX=(function(){
     trainG=ctx.createGain(); trainG.gain.value=0;
     src.connect(trainF); trainF.connect(trainG); trainG.connect(master);
     src.start();
+    // v70: ветер/снег — тот же буфер, но низкочастотнее и тише, с медленным
+    // дыханием громкости (update) — фон зимней улицы, а не только поезд
+    const wsrc=ctx.createBufferSource(); wsrc.buffer=buf; wsrc.loop=true;
+    wsrc.playbackRate.value=0.5;
+    const wF=ctx.createBiquadFilter(); wF.type='lowpass'; wF.frequency.value=260;
+    windG=ctx.createGain(); windG.gain.value=0.035;
+    wsrc.connect(wF); wF.connect(windG); windG.connect(master);
+    wsrc.start();
     ready=true;
   }
   function ping(freq, vol, dur, when){
@@ -5357,15 +5368,54 @@ const DQ_SFX=(function(){
     o.connect(g); g.connect(master);
     o.start(ctx.currentTime+when); o.stop(ctx.currentTime+when+dur+0.05);
   }
+  // v70: «целеста» — синус + octave-обертон, мягкая атака, долгий хвост
+  function celesta(freq, vol, dur, when){
+    if(!ready) return;
+    for(const [mul, v] of [[1,1],[2.001,0.35],[3.02,0.12]]){
+      const o=ctx.createOscillator(), g=ctx.createGain();
+      o.type='sine'; o.frequency.value=freq*mul;
+      const t=ctx.currentTime+when;
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.linearRampToValueAtTime(vol*v, t+0.012);
+      g.gain.exponentialRampToValueAtTime(0.0001, t+dur);
+      o.connect(g); g.connect(master);
+      o.start(t); o.stop(t+dur+0.1);
+    }
+  }
   const PENTA=[659,784,880,988,1175];
+  // v70: музыкальный слой — ля-минорная пентатоника, случайное блуждание по
+  // гамме с тягой к тонике; редкие ноты, много воздуха (город слушает колыбельную)
+  const MUS=[220,261.63,293.66,329.63,392,440,523.25];
+  function musicStep(){
+    musPhase+=Math.floor(Math.random()*3)-1;
+    musPhase=Math.max(0, Math.min(MUS.length-1, musPhase));
+    if(Math.random()<0.25) musPhase=0;
+    const f=MUS[musPhase];
+    celesta(f, 0.055, 2.8, 0);
+    if(Math.random()<0.4) celesta(f*1.5, 0.028, 2.2, 0.35+Math.random()*0.3);
+  }
   return {
     ensure,
     resume(){ if(ctx&&ctx.state==='suspended') ctx.resume(); },
+    ready(){ return ready && ctx && ctx.state==='running'; },
     bells(){ // бубенцы колядовщиков: россыпь высоких пингов
       for(let i=0;i<7;i++) ping(PENTA[Math.floor(Math.random()*PENTA.length)],
         0.05+Math.random()*0.05, 0.5+Math.random()*0.3, i*0.09+Math.random()*0.05);
     },
-    chime(){ ping(880,0.10,1.2,0); ping(1320,0.06,1.0,0.12); },
+    // v70: сбор искры — нота поднимается с каждым счётом (I счёт=тоника)
+    chime(step){ const i=Math.max(0,Math.min(6,(typeof step==='number'?step:0)));
+      const f=[523.25,587.33,659.25,783.99,880,1046.5,1174.7][i];
+      celesta(f,0.10,1.4,0); ping(f*2,0.045,0.9,0.05); },
+    // v70: колокол главы — два частичных тона, долгий хвост
+    bell(){ ping(196,0.16,3.2,0); ping(294.5,0.09,2.6,0.02); ping(392,0.05,1.8,0.05); },
+    // v70: перелистывание реплики/сцены — мягкий тик
+    page(){ if(!ready) return;
+      const t=ctx.currentTime, o=ctx.createOscillator(), g=ctx.createGain();
+      o.type='triangle'; o.frequency.setValueAtTime(1240,t);
+      o.frequency.exponentialRampToValueAtTime(640,t+0.06);
+      g.gain.setValueAtTime(0.045,t); g.gain.exponentialRampToValueAtTime(0.001,t+0.09);
+      o.connect(g); g.connect(master); o.start(t); o.stop(t+0.12); },
+    chimeOld(){ ping(880,0.10,1.2,0); ping(1320,0.06,1.0,0.12); },
     update(dt){
       if(!ready||!trainG) return;
       if(ctx.state==='suspended') return;
@@ -5377,9 +5427,276 @@ const DQ_SFX=(function(){
         trainG.gain.value=v*v*0.30;
         trainF.frequency.value=110+Math.abs(dx)*0.15;
       }
+      // v70: ветер «дышит» + музыкальный слой раз в ~3-6 с
+      if(windG) windG.gain.value=0.030+0.018*Math.sin(performance.now()/1000*0.23);
+      musT-=dt;
+      if(musT<=0){ musT=3.2+Math.random()*3.4; musicStep(); }
     }
   };
 })();
+// v70 ФИКС: const не создаёт свойства window — все проверки window.DQ_SFX
+// были ложными, и звуковой слой v48 (поезд, бубенцы, чимы) НИКОГДА не играл.
+window.DQ_SFX=DQ_SFX;
+
+// ---------- v70: СЦЕНЫ — кат-сцены внутри 3D-мира ----------
+// Ключевые моменты сюжета играются СЦЕНАМИ, а не окнами диалогов: letterbox,
+// камера ведёт взгляд, актёры (духи/призраки) движутся и растаивают по
+// сценарию, реплики — кинематографичные субтитры. Мир при этом живой: снег
+// идёт, город светится, поезд гудит. Панельный стиль «визуальной новеллы»
+// сознательно не используем — он убил бы объём мира; режиссура — камерой,
+// актёрами, светом и звуком. Игрок заморожен на время сцены; E/Esc — пропуск
+// бита, повторное нажатие — пропуск сцены.
+const DQ_SCN=(function(){
+  let active=false, beats=null, bi=0, t=0, bt=0, onEnd=null, frozen=null,
+      bars=null, wrap=null, subWho=null, sub=null, flash=null, keyHandler=null,
+      fxBurst=[], fadeCache=null;
+  function ensureDom(){
+    if(bars) return;
+    const mk=(st)=>{ const d=document.createElement('div');
+      d.style.cssText=st; document.body.appendChild(d); return d; };
+    const bar='position:fixed;left:0;width:100%;background:#000;z-index:40;'+
+              'transition:height .55s ease;pointer-events:none';
+    bars=[ mk(bar+';top:0'), mk(bar+';bottom:0') ];
+    wrap=mk('position:fixed;left:0;right:0;bottom:7.5%;display:none;text-align:center;'+
+            'z-index:41;pointer-events:none;font-family:Georgia,serif;'+
+            'text-shadow:0 1px 6px #000,0 0 16px #000');
+    subWho=document.createElement('div');
+    subWho.style.cssText='font-size:14px;letter-spacing:.22em;color:#f0d8a0;opacity:.9;'+
+      'margin-bottom:7px;text-transform:uppercase';
+    sub=document.createElement('div');
+    sub.style.cssText='font-size:clamp(15px,2.3vw,21px);line-height:1.5;color:#f5f2ea;'+
+      'max-width:min(760px,86vw);margin:0 auto';
+    wrap.appendChild(subWho); wrap.appendChild(sub);
+    flash=mk('position:fixed;left:0;top:0;width:100%;height:100%;background:#fff8e0;'+
+             'z-index:39;pointer-events:none;opacity:0;transition:opacity .8s ease');
+  }
+  function findActor(n){ return G.walkers.find(w=>w.name===n); }
+  function setFade(a, v){
+    if(!a) return;
+    if(!fadeCache) fadeCache=new Map();
+    a.obj.traverse(o=>{ if(o.material){
+      const ms=Array.isArray(o.material)?o.material:[o.material];
+      ms.forEach(m=>{ if(m.opacity===undefined) return;
+        if(!fadeCache.has(m)) fadeCache.set(m, {op:m.opacity, tr:m.transparent});
+        m.transparent=true; m.opacity=v; }); } });
+  }
+  function restoreFades(){
+    if(!fadeCache) return;
+    fadeCache.forEach((s,m)=>{ m.opacity=s.op; m.transparent=s.tr; });
+    fadeCache=null;
+  }
+  function doFlash(){
+    if(!flash) return;
+    flash.style.transition='none'; flash.style.opacity='0.42';
+    requestAnimationFrame(()=>{ flash.style.transition='opacity .9s ease';
+      flash.style.opacity='0'; });
+  }
+  // золотой россыпь-взрыв искр (fx='burst')
+  function burst(at){
+    if(!at) return;
+    const g=new THREE.OctahedronGeometry(0.055);
+    for(let i=0;i<12;i++){
+      const m=new THREE.Mesh(g, new THREE.MeshBasicMaterial({
+        color:0xffd98f, transparent:true, opacity:0.95}));
+      m.position.set(at[0], at[1], at[2]);
+      const a=Math.random()*6.283, r=0.6+Math.random()*1.1;
+      m.userData.v=new THREE.Vector3(Math.sin(a)*r, 1.1+Math.random()*0.9, Math.cos(a)*r);
+      m.userData.life=1.25;
+      G.scene.add(m); fxBurst.push(m);
+    }
+  }
+  function updBurst(dt){
+    for(let i=fxBurst.length-1;i>=0;i--){
+      const m=fxBurst[i]; m.userData.life-=dt;
+      m.position.addScaledVector(m.userData.v, dt);
+      m.userData.v.y-=2.2*dt;
+      m.material.opacity=Math.max(0, m.userData.life/1.25);
+      m.rotation.y+=0.15; m.rotation.x+=0.1;
+      if(m.userData.life<=0){ G.scene.remove(m); m.material.dispose(); fxBurst.splice(i,1); }
+    }
+  }
+  function camEase(c, from, to, s){
+    c.set(from.x+(to.x-from.x)*s, from.y+(to.y-from.y)*s, from.z+(to.z-from.z)*s);
+  }
+  function startBeat(){
+    const b=beats[bi]; if(!b){ endScene(); return; }
+    bt=b.dur||3.5; t=0;
+    if(b.fx==='bell' && window.DQ_SFX) DQ_SFX.bell();
+    if(b.fx==='shimmer' && window.DQ_SFX){ DQ_SFX.chime(5); doFlash(); }
+    if(b.fx==='blip' && window.DQ_SFX) DQ_SFX.page();
+    if(b.fx==='burst'){ burst(b.at); if(window.DQ_SFX) DQ_SFX.chime(4); }
+    if(b.actors) for(const n in b.actors){
+      const a=findActor(n); if(!a) continue;
+      const st=b.actors[n];
+      // walker — обёртка ({obj, name, dialog}); userData живёт на a.obj
+      a.obj.userData._scn={ x0:a.obj.position.x, z0:a.obj.position.z,
+        x1:st.to?st.to[0]:a.obj.position.x, z1:st.to?st.to[1]:a.obj.position.z,
+        look:st.look, fade0:(st.fade!==undefined?st.fade:a.obj.userData._scnFade),
+        fade1:(st.fadeTo!==undefined?st.fadeTo:undefined) };
+      if(st.fade!==undefined) a.obj.userData._scnFade=st.fade;
+    }
+    if(b.line){
+      subWho.style.display=b.line.who?'block':'none';
+      subWho.textContent=b.line.who||'';
+      sub.textContent=b.line.text||'';
+      if(window.DQ_SFX) DQ_SFX.page();
+    } else { sub.textContent=''; subWho.style.display='none'; }
+  }
+  function endScene(){
+    active=false; beats=null;
+    if(wrap) wrap.style.display='none';
+    if(bars) bars.forEach(b=>b.style.height='0');
+    document.querySelectorAll('#questhud,#hint,#qtoast,#banner').forEach(el=>{
+      if(el.dataset._op){ el.style.opacity=el.dataset._op; delete el.dataset._op; } });
+    if(keyHandler){ document.removeEventListener('keydown', keyHandler); keyHandler=null; }
+    restoreFades();
+    for(const w of G.walkers) if(w.obj.userData) delete w.obj.userData._scn;
+    const cb=onEnd; onEnd=null;
+    if(cb) cb();
+  }
+  function skip(){
+    if(!active) return;
+    if(bi<beats.length-1){ bi++; startBeat(); }
+    else endScene();
+  }
+  function play(scene){
+    if(!scene || !scene.beats || !scene.beats.length){
+      if(scene&&scene.onEnd) scene.onEnd(); return false;
+    }
+    if(active) return false;
+    ensureDom();
+    // v70: приглушить HUD на время сцены — кадр принадлежит кино, не интерфейсу
+    document.querySelectorAll('#questhud,#hint,#qtoast,#banner').forEach(el=>{
+      if(!el.dataset._op) el.dataset._op=el.style.opacity||'1';
+      el.style.opacity='0.12'; });
+    frozen={x:G.player.pos.x, z:G.player.pos.z, yaw:G.yaw};
+    beats=scene.beats; onEnd=scene.onEnd||null; bi=0;
+    bars.forEach(b=>b.style.height='9%');
+    wrap.style.display='block';
+    keyHandler=(e)=>{ if(e.code==='KeyE'||e.code==='Escape'){
+      if(e.code==='KeyE'&&active&&bi<beats.length-1&&t<0.9) return; // защита от дабл-нажатия
+      skip(); } };
+    document.addEventListener('keydown', keyHandler);
+    active=true;
+    startBeat();
+    if(window.DQ_SFX) DQ_SFX.page();
+    return true;
+  }
+  function update(dt){
+    updBurst(dt);
+    if(!active||!beats) return;
+    // игрок заморожен (камера ведёт сцену, а не голову игрока)
+    G.player.pos.x=frozen.x; G.player.pos.z=frozen.z; G.yaw=frozen.yaw;
+    const b=beats[bi]; if(!b){ endScene(); return; }
+    const k=Math.min(1, t/bt);
+    // камера: orbit (облёт) или cam+look (плавный въезд за 0.7 с)
+    if(b.orbit){
+      const o=b.orbit, a=o.a0+(o.a1-o.a0)*k;
+      G.camera.position.set(o.c[0]+Math.sin(a)*o.r, o.y||1.7, o.c[1]+Math.cos(a)*o.r);
+      G.camera.lookAt(o.c[0], o.ly||1.0, o.c[1]);
+    } else if(b.cam){
+      if(!b._c0){ b._c0=G.camera.position.clone();
+        const dir=new THREE.Vector3(); G.camera.getWorldDirection(dir);
+        b._l0=G.camera.position.clone().addScaledVector(dir, 4); }
+      const s=Math.min(1, t/0.7), e=s*s*(3-2*s);
+      camEase(G.camera.position, b._c0,
+        new THREE.Vector3(b.cam[0],b.cam[1],b.cam[2]), e);
+      const lk=new THREE.Vector3(
+        b._l0.x+((b.look?b.look[0]:b.cam[0])-b._l0.x)*e,
+        b._l0.y+((b.look?b.look[1]:b.cam[1])-b._l0.y)*e,
+        b._l0.z+((b.look?b.look[2]:b.cam[2])-b._l0.z)*e);
+      G.camera.lookAt(lk);
+    }
+    // актёры: скольжение к точке, поворот, растаивание
+    if(b.actors) for(const n in b.actors){
+      const a=findActor(n); const st=a&&a.obj.userData._scn; if(!a||!st) continue;
+      const mv=Math.min(1, t/Math.max(0.7, bt*0.8));
+      a.obj.position.set(st.x0+(st.x1-st.x0)*mv, a.obj.position.y, st.z0+(st.z1-st.z0)*mv);
+      if(st.look) a.obj.rotation.y=Math.atan2(st.look[0]-st.x1, st.look[1]-st.z1);
+      if(st.fade1!==undefined){
+        const f0=(st.fade0!==undefined?st.fade0:1);
+        setFade(a, f0+(st.fade1-f0)*k);
+      }
+    }
+    t+=dt;
+    if(t>=bt){ bi++; startBeat(); }
+  }
+  return { play, update, skip, isActive:()=>active,
+           beatInfo:()=>({bi, n:beats?beats.length:0, t:+t.toFixed(2)}) };
+})();
+window.DQ_SCN=DQ_SCN;
+
+// ---------- v70: СЦЕНАРИИ СЦЕН (данные — координаты мира) ----------
+// «Песнь первая»: встреча у ёлки (дух оживает) и финал главы (монолог).
+// Призрак Маруямы: напутствие и растаивание у аркады (пролог).
+const SCN_SONG1_START={
+  beats:[
+    {dur:4.2, fx:'bell',
+     orbit:{c:[-43.6,-125.6], r:4.4, a0:2.1, a1:3.35, y:1.9, ly:1.15},
+     line:{who:'Дух прошлого', text:'Ты пришла, девочка с ушками. Снег помнит всё, что здесь случалось.'}},
+    {dur:4.6, cam:[-40.0,1.55,-123.0], look:[-43.6,1.1,-125.6],
+     line:{who:'Дух прошлого', text:'Я — Рождество прошлого. Лавка, аркада, ёлка — всё это было другим и всё было тем же.'}},
+    {dur:4.8, cam:[-37.4,2.6,-121.4], look:[-41.5,1.3,-125.2], fx:'burst', at:[-38,3.4,-128],
+     line:{who:'Дух прошлого', text:'Мои вечера рассыпались искрами вокруг ёлки. Собери их — и я расскажу тебе, каким был этот город.'}}
+  ],
+  onEnd(){
+    if(G.quest.stage===4){
+      G.quest.stage=5;
+      spawnSong1Sparks();
+    }
+  }
+};
+const SCN_SONG1_FINAL={
+  beats:[
+    {dur:4.0, fx:'burst', at:[-38,3.2,-128],
+     cam:[-41.2,1.5,-123.4], look:[-43.6,1.1,-125.6],
+     line:{who:'Дух прошлого', text:'Все пять… Ты собрала моё Рождество, Давина.'}},
+    {dur:5.4, cam:[-42.4,1.35,-124.2], look:[-43.6,1.05,-125.6],
+     line:{who:'Дух прошлого', text:'Мы открыли лавку в 84-м: термос на двоих и слово «кооператив». Аркаду поставили в 88-м — «игра про девочку, которая ищет дом».'}},
+    {dur:5.4, cam:[-43.6,1.5,-122.6], look:[-43.6,1.1,-125.6],
+     line:{who:'Дух прошлого', text:'Он ушёл в 96-м, и я ждал до Рождества. Сорок Рождеств подряд. Пока играет музыка в аркаде — улица жива.'}},
+    {dur:4.4, fx:'shimmer',
+     cam:[-42.2,1.2,-124.9], look:[-43.6,1.0,-125.6],
+     actors:{'Дух прошлого':{fade:1, fadeTo:0.8}},
+     line:{who:'Дух прошлого', text:'Иди. Настоящее не любит ждать. Пусть вторая песнь найдёт тебя сама.'}}
+  ],
+  onEnd(){
+    const q=G.quest;
+    if(q.stage===6){
+      q.stage=7; q.song=1;
+      questToast('ПЕСНЬ ПЕРВАЯ ЗАВЕРШЕНА · «Песнь вторая» ждёт своей ночи', 6500);
+      setObj('Побудьте в городе — продолжение следует');
+      G.marker.position.set(TREE_POS[0],2.4,TREE_POS[1]+0.4);
+      G.marker.userData.baseY=2.4;
+      const sp=G.walkers.find(w=>w.name==='Дух прошлого');
+      if(sp) sp.dialog=['Музыка играет — улица жива. Загляни в лавку, если станет холодно. Старик нальёт тебе горячего какао… в следующий раз.'];
+    }
+  }
+};
+const SCN_GHOST_FADE={
+  beats:[
+    {dur:3.6, cam:[31.6,1.35,-185.4], look:[33.3,1.2,-186.7],
+     actors:{'Призрак Маруямы':{fade:0.55, fadeTo:0.3}},
+     line:{who:'Призрак Маруямы', text:'Сыграй, дорогое. Она ждала тебя — не меня.'}},
+    {dur:3.0, cam:[31.4,1.15,-187.6], look:[30.95,1.1,-188.55], fx:'blip',
+     actors:{'Призрак Маруямы':{fade:0.3, fadeTo:0.08}}},
+    {dur:2.6, cam:[33.9,1.6,-184.2], look:[32.6,1.2,-187.2],
+     actors:{'Призрак Маруямы':{fade:0.08, fadeTo:0.0}},
+     line:{who:'Призрак Маруямы', text:'…а лавка ещё постоит. Снег идёт — значит, я рядом.'}}
+  ],
+  onEnd(){
+    if(G.quest.stage===1){
+      G.quest.stage=2;
+      setObj('Сыграйте на «Davina\'s Quest» (1988) — аркада здесь же, в лавке (E у экрана)');
+      questToast('Призрак растаял в тепле лавки…');
+      if(G.quest.ghost){
+        G.quest.ghost.obj.visible=false;
+        const ti=TALKERS.indexOf(G.quest.ghost);
+        if(ti>=0) TALKERS.splice(ti,1);
+      }
+    }
+  }
+};
 
 // ---------- старт/пауза ----------
 function startGame(){
@@ -8145,42 +8462,31 @@ function spawnGhost(){
 G.questOnTalk=(who)=>{
   if(!who) return;
   if(G.quest.stage===1 && who.name==='Призрак Маруямы'){
-    G.quest.stage=2;
-    setObj('Сыграйте на «Davina\'s Quest» (1988) — аркада здесь же, в лавке (E у экрана)');
-    questToast('Призрак улыбнулся и растаял в тепле лавки…');
-    if(G.quest.ghost){ G.quest.ghost.obj.visible=false;
-      const ti=TALKERS.indexOf(G.quest.ghost);       // призрак больше не собеседник
-      if(ti>=0) TALKERS.splice(ti,1); }
+    // v70: растаивание призрака — СЦЕНА (камера, субтитры, звук). Стадию 2
+    // и объектив ставит onEnd, чтобы не переключать их до конца сцены.
+    DQ_SCN.play(SCN_GHOST_FADE);
   } else if(G.quest.stage===2 && who.isCab){
     G.quest.stage=3;
     questToast('ПРОЛОГ ЗАВЕРШЁН · «Песнь первая» ждёт своей ночи', 6500);
     setObj('Побудьте на площади у главной ёлки — продолжение следует');
     G.marker.position.set(TREE_POS[0],2.4,TREE_POS[1]+0.4);
     G.marker.userData.baseY=2.4;
-  } else if(G.quest.stage===4 && who.name==='Дух прошлого'){
-    // v69 «Песнь первая»: дух рассыпает воспоминания — золотые искры кольцом
-    G.quest.stage=5;
-    questToast('Дух поднимает руку — и прошлое рассыпается искрами вокруг ёлки…', 5600);
-    for(const [x,z,line] of SONG1_SPARKS){
-      const s=makeSpark(x,z,true);
-      s.userData.line=line;
-      G.sparks.push(s);
-    }
-    G.quest.sparksTotal=G.sparks.length; updSpk();
-    G.marker.visible=false;
-    setObj('Соберите воспоминания Духа прошлого (✦ 0/5)');
   } else if(G.quest.stage===5 && who.name==='Дух прошлого'){
     questToast('«Собери то, что осталось от моих вечеров. Искры — вокруг ёлки»', 4200);
-  } else if(G.quest.stage===6 && who.name==='Дух прошлого'){
-    // финал главы: большой монолог уже показан (sp.dialog заменён при сборе)
-    G.quest.stage=7; G.quest.song=1;
-    questToast('ПЕСНЬ ПЕРВАЯ ЗАВЕРШЕНА · «Песнь вторая» ждёт своей ночи', 6500);
-    setObj('Побудьте в городе — продолжение следует');
-    G.marker.position.set(TREE_POS[0],2.4,TREE_POS[1]+0.4);
-    G.marker.userData.baseY=2.4;
-    who.dialog=['Музыка играет — улица жива. Загляни в лавку, если станет холодно. Старик нальёт тебе горячего какао… в следующий раз.'];
   }
 };
+// v70: искры-воспоминания «Песни первой» — вынесено из questOnTalk: спавнит
+// onEnd сцены встречи (SCN_SONG1_START)
+function spawnSong1Sparks(){
+  questToast('Дух поднимает руку — и прошлое рассыпается искрами вокруг ёлки…', 5600);
+  for(const [x,z,line] of SONG1_SPARKS){
+    const s=makeSpark(x,z,true);
+    s.userData.line=line;
+    G.sparks.push(s);
+  }
+  G.quest.sparksTotal=G.sparks.length; updSpk();
+  setObj('Соберите воспоминания Духа прошлого (✦ 0/5)');
+}
 function updateQuest(){
   if(!G.quest.init) return;
   const t=performance.now()/1000;
@@ -8192,26 +8498,18 @@ function updateQuest(){
     const dx=s.position.x-pz.x, dz=s.position.z-pz.z;
     if(dx*dx+dz*dz<1.35*1.35){
       s.visible=false; G.quest.sparks++; updSpk();
-      // v69: искра-воспоминание («Песнь первая») — показать текст памяти
+      // v70: искра-воспоминание («Песнь первая») — показать память + нота
       if(s.userData.line){
         questToast(s.userData.line, 6800);
+        if(window.DQ_SFX) DQ_SFX.chime(Math.min(6,(G.quest.song1Got||0)));
         const q=G.quest;
         if(q.stage===5){
           q.song1Got=(q.song1Got||0)+1;
           if(q.song1Got>=5){
+            // все пять — финальная СЦЕНА главы: монолог духа субтитрами
             q.stage=6;
-            questToast('Воспоминания собраны. Воздух над площадью дрожит…', 5000);
-            const sp=G.walkers.find(w=>w.name==='Дух прошлого');
-            if(sp){
-              sp.dialog=['Ты собрала моё Рождество, девочка с ушками. Пять искр — пять вечеров, которых больше нет.',
-                'В 84-м мы с Куросавой выгрузили первые коробки под аркой виадука. Лавки ещё не было — был термос на двоих и слово «кооператив».',
-                'В 88-м поставили аркаду. «Davina\'s Quest» — имя его: игра про девочку, которая ищет дом. Я смеялся: «дом — это здесь». Теперь смеётся, кажется, он.',
-                'В 96-м он ушёл с одним чемоданом. Я оставил лавку, ёлку и снег на пороге — ждал до Рождества. Сорок Рождеств подряд.',
-                'Музыка в аркаде играет — значит, улица жива. Значит, я всё сделал правильно. Иди, Давина: настоящее не любит ждать.'];
-              G.marker.position.set(sp.obj.position.x,1.7,sp.obj.position.z);
-              G.marker.userData.baseY=1.7; G.marker.visible=true;
-            }
-            setObj('Вернитесь к Духу прошлого (E)');
+            G.marker.visible=false;
+            DQ_SCN.play(SCN_SONG1_FINAL);
           } else {
             setObj('Соберите воспоминания Духа прошлого (✦ '+q.song1Got+'/5)');
           }
@@ -8220,6 +8518,7 @@ function updateQuest(){
         questToast(G.quest.sparks===G.quest.sparksTotal
           ? 'Все '+G.quest.sparksTotal+' искр Рождества собраны!'
           : '✦ Искра Рождества '+G.quest.sparks+'/'+G.quest.sparksTotal, 1700);
+        if(window.DQ_SFX) DQ_SFX.chime(0);
       }
     }
   }
@@ -8254,14 +8553,13 @@ function updateQuest(){
       if(!G.quest.ghost) spawnGhost();
     }
   } else if(q.stage===3){
-    // v69 «Песнь первая»: у главной ёлки оживает Дух прошлого
+    // v70 «Песнь первая»: у главной ёлки — СЦЕНА встречи с Духом прошлого
+    // (letterbox, облёт камеры, реплики субтитрами), затем искры-воспоминания
     const dx=TREE_POS[0]-pz.x, dz=TREE_POS[1]-pz.z;
     if(dx*dx+dz*dz<49){
       q.stage=4;
-      questToast('Снег вокруг ёлки замирает… Дух прошлого медленно поворачивается к тебе', 5600);
-      setObj('Поговорите с Духом прошлого у ёлки (E)');
-      G.marker.position.set(-43.6,1.7,-125.6);
-      G.marker.userData.baseY=1.7; G.marker.visible=true;
+      G.marker.visible=false;
+      DQ_SCN.play(SCN_SONG1_START);
     }
   } else if(q.stage===5){
     setObj('Соберите воспоминания Духа прошлого вокруг ёлки (✦ '+(q.song1Got||0)+'/5)');
