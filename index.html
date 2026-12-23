@@ -4292,6 +4292,9 @@ html,body{background:#0c0f14;overflow:hidden;font-family:'Segoe UI',system-ui,sa
 const G = {
   scene:null, camera:null, renderer:null, clock:null,
   colliders:[],   // {minX,maxX,minZ,maxZ,top} — непроходимые сверху вещи
+  covers:[],      // v66: {minX,maxX,minZ,maxZ,top} — наземные покрытия (плита
+                  // асфальта/улицы/площадь/пол лавки): пол = ВЕРХНИЙ слой,
+                  // а не земля под ним (ступни проваливались под покрытие)
   walkers:[],     // люди (обновление каждый кадр)
   movers:[],      // прочие анимации (поезд и т.п.)
   keys:{}, yaw:0, pitch:0, vel:new THREE.Vector3(),
@@ -4612,11 +4615,25 @@ function addCollider(minX,minZ,maxX,maxZ,top){
                     minZ:Math.min(minZ,maxZ),maxZ:Math.max(minZ,maxZ),top});
   G.stats.colliders++;
 }
+// v66: наземное покрытие — регистрируется строителями полов (roadPlane,
+// пол лавки). groundAt поднимает пол до верхнего покрывающего слоя.
+function addCover(minX,minZ,maxX,maxZ,top){
+  G.covers.push({minX:Math.min(minX,maxX),maxX:Math.max(minX,maxX),
+                 minZ:Math.min(minZ,maxZ),maxZ:Math.max(minZ,maxZ),top});
+}
 function groundAt(x,z){
   let g = terrainH(x,z);           // город даст плиту -0.18 (под асфальтом)
-  // в городе пол = верх асфальта (уровень NPC, y=0): иначе Давина проваливается
-  // по колено в дорогу — асфальт/зебра нарисованы на 0.02–0.09 над плитой
-  if(g < 0 && distToCityRect(x,z) < 0.5) g = 0;
+  // v66 (фикс «ступни под асфальтом»): пол = ВЕРХНИЙ ПОКРЫВАЮЩИЙ слой.
+  // Плиты города нарисованы ВЫШЕ земли-плиты (-0.18): асфальт 0.02, улицы
+  // (Чуо/Ясукуни/апрон) 0.045-0.05, площадь у станции 0.065, пол лавки
+  // 0.075 — раньше город клампился к 0, и ноги уходили под покрытие
+  // (на улице 5 см, на зебре 9, на площади 6.5, в лавке 7.5).
+  for(const c of G.covers){
+    if(x>=c.minX && x<=c.maxX && z>=c.minZ && z<=c.maxZ && c.top>g) g=c.top;
+  }
+  // шов плита/рельеф у кромки города: за кромкой плиты ([-235..235]x,
+  // [-260..240]z) рельеф ещё -0.18, ступень на плиту 0.02
+  if(g < 0.02 && distToCityRect(x,z) < 0.5) g = 0.02;
   for(const c of G.colliders){
     if(x>c.minX-0.3 && x<c.maxX+0.3 && z>c.minZ-0.3 && z<c.maxZ+0.3){
       if(c.top - g <= 0.38 && c.top > g) g = c.top;   // ступенька: бордюр/тротуар
@@ -4833,6 +4850,74 @@ function cloneSkinned(src){
 // Пока персонаж один — Давина (NPC, v35+, её перекрашенные клоны); когда
 // появятся отдельные модели NPC — просто добавить файл в assets/ и строку
 // в DQ_ASSETS, этот цикл подхватит их сам.
+// ---------- v67: посадка одежды VRoid-моделей (dpVRoidFit) ----------
+// Одежда у VRoid — группы материалов единого скина 'Body' (Tops_01_CLOTH /
+// Bottoms_01_CLOTH / Shoes_01_CLOTH). Фабричная весовая хирургия на VRoid
+// не действует (маркер dpVRoid), поэтому швы между подолом и поясом живут
+// своей жизнью: при наклоне/шаге между подолом Tops и поясом Bottoms/юбкой
+// просвечивает тело («разрывы на талии»), между штаниной и ботинком —
+// щиколотка, у юбки при шаге нога пробивает ткань. Правки — ВЕРШИННЫЕ, в
+// локальном пространстве меша (ветка VRoid масштаба 1, метры), ОДИН раз на
+// ассет: геометрия у клонов общая (cloneSkinned), повторов нет.
+//   1) подол Tops вниз 2 см (полностью ниже y=0.95, затухание к 1.30);
+//   2) низ Bottoms вниз 1.2 см (полностью ниже 0.45, затухание к 0.72);
+//   3) ткань раздвигается по нормалям (Bottoms 4 мм, Tops 3 мм) —
+//      микрощели при сгибе закрыты;
+//   4) юбки/платья (VRM_SKIRT_KEYS) расширяются по радиусу до +2.8% к низу —
+//      нога при шаге остаётся внутри ткани («конус»/разрез спереди);
+//   5) вся ткань — DoubleSide: выворот треугольника при глубоком сгибе
+//      больше не выглядит дыркой (видна внутренняя сторона).
+const VRM_SKIRT_KEYS={npc_mina:1,npc_rei:1,npc_jun:1,npc_saori:1,npc_mio:1};
+function dpVRoidFit(key, root){
+  const skirt=!!VRM_SKIRT_KEYS[key];
+  const _ss=(a,b,x)=>{ const t=Math.min(1,Math.max(0,(x-a)/(b-a))); return t*t*(3-2*t); };
+  root.traverse(o=>{
+    if(!o.isMesh || !o.geometry || !o.material) return;
+    const multi=Array.isArray(o.material);
+    const mats=multi?o.material:[o.material];
+    for(const m of mats){ if(m && m.side===THREE.FrontSide) m.side=THREE.DoubleSide; }
+    const geo=o.geometry;
+    if(!multi || !geo.index || !geo.attributes.position || !geo.attributes.normal ||
+       !geo.groups.length || geo.userData.dpVRoidFit) return;
+    const pos=geo.attributes.position, nor=geo.attributes.normal, idx=geo.index.array;
+    const NV=pos.count;
+    const dyT=new Float32Array(NV), dyB=new Float32Array(NV),
+          dr=new Float32Array(NV), inf=new Float32Array(NV);
+    let any=false;
+    for(const gr of geo.groups){
+      const m=mats[gr.materialIndex]; if(!m) continue;
+      const nm=m.name||'';
+      const isTop=/Tops/.test(nm), isBot=/Bottoms/.test(nm);
+      if(!isTop && !isBot) continue;
+      any=true;
+      for(let i=gr.start;i<gr.start+gr.count;i++){
+        const v=idx[i]; if(v<0||v>=NV) continue;
+        const y=pos.getY(v);
+        if(isTop){
+          dyT[v]=Math.max(dyT[v], -0.020*(1-_ss(0.95,1.30,y)));
+          inf[v]=Math.max(inf[v], 0.003);
+        } else {
+          dyB[v]=Math.max(dyB[v], -0.012*(1-_ss(0.45,0.72,y)));
+          inf[v]=Math.max(inf[v], 0.004);
+          if(skirt) dr[v]=Math.max(dr[v], 0.028*(1-_ss(0.42,0.90,y)));
+        }
+      }
+    }
+    if(!any) return;
+    for(let v=0;v<NV;v++){
+      if(!(dyT[v]||dyB[v]||dr[v]||inf[v])) continue;
+      const x=pos.getX(v), y0=pos.getY(v), z=pos.getZ(v);
+      const nx=nor.getX(v), ny=nor.getY(v), nz=nor.getZ(v);
+      pos.setXYZ(v, x+x*dr[v]+nx*inf[v], y0+dyT[v]+dyB[v]+ny*inf[v], z+z*dr[v]+nz*inf[v]);
+    }
+    pos.needsUpdate=true;
+    geo.computeBoundingSphere();
+    geo.computeBoundingBox();
+    geo.userData.dpVRoidFit=1;
+    console.log('dpVRoidFit:', key);
+  });
+}
+
 function loadPersonas(done){
   // v45: фабрика персонажей — процедурные м/ж модели на скелете Давины
   // (та же rest-поза и имена костей -> proc-анимация/тинты/аттачменты работают)
@@ -4854,6 +4939,13 @@ function loadPersonas(done){
       // из-за чего NPC чинились «по-разному» между запусками
       if(gltf.asset && gltf.asset.extras && gltf.asset.extras.dpBake) root.userData.dpBaked=true;
       if(gltf.asset && gltf.asset.extras && gltf.asset.extras.dpFactory) root.userData.dpFactory=true;
+      // v67: VRoid-модели (без фабричного маркера) — своя развесовка от
+      // VRoid Studio: фабричная весовая хирургия (dpFixClothWeights с
+      // Y-полосами под фабричные пропорции) на них СВОДИЛА веса штанин
+      // к тазу в полосе 0.70–0.85 (у VRoid это бедро!) — отсюда дыры на
+      // бедре у спортивных штанов при шаге. Маркер отключает хирургию.
+      const isVRoid=!root.userData.dpFactory;
+      if(isVRoid){ root.userData.dpVRoid=true; dpVRoidFit(key, root); }
       const box=new THREE.Box3().setFromObject(root);
       const h=Math.max(0.001, box.max.y-box.min.y);
       root.scale.setScalar(1.72/h);
@@ -4980,12 +5072,41 @@ function applyPersonaVariant(obj, v){
   });
   // v37: вязаная шапка на голову — зимний маркер «другой человек», мужчинам
   // заодно закрывает девичьи чёлки. v.cap — цвет 0xRRGGBB; v.cap===null — без шапки.
+  // v67: посадка по ФАКТИЧЕСКОЙ голове. У VRoid пивот кости J_Bip_C_Head
+  // заметно ниже макушки и череп шире — фиксированные 9 см сажали купол
+  // на глаза («ободки почти на глазах»). Бокс Face/Hair-мешей в локали
+  // кости головы даёт верх черепа и полуширину: купол центрируется на
+  // (верх − 5.2 см), радиус от полуширины (кламп 0.086–0.128). Фабрика —
+  // как была (0.09 / 0.088).
   let headBone=null;
   obj.traverse(o=>{ if(o.isBone && o.name==='J_Bip_C_Head') headBone=o; });
+  let headTop=null, headW=null;                 // v67: в локали headBone
+  if(headBone){
+    headBone.updateMatrixWorld(true);
+    const hb=new THREE.Box3(); const _hv=new THREE.Vector3();
+    obj.traverse(o=>{
+      if(!o.isMesh || !o.geometry || !o.material) return;
+      const nm=Array.isArray(o.material)
+        ? o.material.map(m=>(m&&m.name)||'').join('|') : (o.material.name||'');
+      if(!/_FACE|_HAIR/.test(nm)) return;
+      o.updateMatrixWorld(true);
+      const bb=o.geometry.boundingBox||(o.geometry.computeBoundingBox(),o.geometry.boundingBox);
+      for(const cx of [bb.min.x,bb.max.x]) for(const cz of [bb.min.z,bb.max.z]){
+        _hv.set(cx,bb.max.y,cz).applyMatrix4(o.matrixWorld);
+        hb.expandByPoint(headBone.worldToLocal(_hv.clone()));
+        _hv.set(cx,bb.min.y,cz).applyMatrix4(o.matrixWorld);
+        hb.expandByPoint(headBone.worldToLocal(_hv.clone()));
+      }
+    });
+    if(hb.max.y > hb.min.y+1e-3){
+      headTop=hb.max.y;
+      headW=Math.max((hb.max.x-hb.min.x)/2,(hb.max.z-hb.min.z)/2);
+    }
+  }
   if(headBone && v.cap!==null){
     const capMat=new THREE.MeshLambertMaterial({color:new THREE.Color(v.cap!==undefined?v.cap:0x3A3F4A)});
     const cap=new THREE.Group(); cap.name='NPC_Cap';
-    const R0=0.088;                               // радиус черепа модели
+    const R0=headW!=null?Math.min(0.128,Math.max(0.086,headW*1.16)):0.088;
     const dome=new THREE.Mesh(new THREE.SphereGeometry(R0,14,10,0,Math.PI*2,0,Math.PI*0.52), capMat);
     dome.scale.set(1.1,1.0,1.1); dome.castShadow=true;
     const brim=new THREE.Mesh(new THREE.TorusGeometry(R0*1.12,0.013,8,18), capMat);
@@ -4994,7 +5115,8 @@ function applyPersonaVariant(obj, v){
       new THREE.MeshLambertMaterial({color:0xEDE6DA}));
     pom.position.y=R0*0.95;
     cap.add(dome,brim,pom);
-    cap.position.set(0,0.09,0);                   // выше бровей: пивот кости — у основания черепа
+    // выше бровей: пивот кости — у основания черепа (v67: у VRoid — по макушке)
+    cap.position.set(0, headTop!=null?headTop-0.052:0.09, 0);
     headBone.add(cap);
   }
   // ---------- v44: причёски-аттачменты и аксессуары — «атака клонов» кончилась ----------
@@ -5060,12 +5182,15 @@ function applyPersonaVariant(obj, v){
   }
   if(headBone && v.muffs){
     const mm=new THREE.MeshLambertMaterial({color:new THREE.Color(v.muffs)});
-    const band=new THREE.Mesh(new THREE.TorusGeometry(0.089,0.008,6,16,Math.PI), mm);
-    band.position.set(0,0.086,0);
+    // v67: у VRoid — по фактической голове (см. шапку), фабрика — как была
+    const R1=headW!=null?headW*1.02:0.089;
+    const bandY=headTop!=null?headTop-0.072:0.086;
+    const band=new THREE.Mesh(new THREE.TorusGeometry(R1,0.008,6,16,Math.PI), mm);
+    band.position.set(0,bandY,0);
     const gl=new THREE.Group(); gl.name='NPC_Muffs'; gl.add(band);
     for(const sx of [-1,1]){
       const cup=new THREE.Mesh(new THREE.SphereGeometry(0.033,10,8), mm);
-      cup.scale.set(1,1,0.7); cup.position.set(sx*0.088,0.082,0.004);
+      cup.scale.set(1,1,0.7); cup.position.set(sx*R1,bandY-0.004,0.004);
       gl.add(cup);
     }
     headBone.add(gl);
@@ -5732,7 +5857,8 @@ function makeProcAnim(root, anims){
   // v51: пер-модельный маркер (root.userData.dpBaked/dpFactory) вместо
   // глобального DPBAKED — рантайм-хирургия больше не зависит от порядка
   // загрузки моделей; фабричные GLB уже несут правильные веса в файле
-  const DP_BAKED = (root.userData && (root.userData.dpBaked || root.userData.dpFactory)) || window.DPBAKED;
+  const DP_BAKED = (root.userData && (root.userData.dpBaked || root.userData.dpFactory ||
+                  root.userData.dpVRoid)) || window.DPBAKED;   // v67: VRoid — веса из VRoid Studio
   if(!DP_BAKED){
     dpFixClothWeights(root);   // v41: правила весов (подол — мягкий градиент)
     dpFixStraps(root);         // v40: ремешки на свою ногу
@@ -5926,7 +6052,16 @@ function makeProcAnim(root, anims){
     // VRM T-pose: ОБЕ ладони смотрят вниз (−Y). Кандидат нормали смотрит
     // вверх — это тыльная сторона, разворачиваем. (Тест «куда идёт курс
     // пальцев» ненадёжен: курс запечён от вырожденного референса.)
-    if(palmW.y > 0) palmW.negate();
+    // v67: у VRoid-моделей rest — A-поза, ладони смотрят ВНУТРЬ к бёдрам
+    // (нормаль почти горизонтальна, y≈0 — тест по y неустойчив: у части
+    // моделей знак переворачивался, и покадровая компенсация выворачивала
+    // кисть на 180°). Знак по «внутрь к бедру» при |dot|>0.45, иначе по y.
+    {
+      const inwardRef=_tp.copy(C['side'+side]).multiplyScalar(-1);
+      const di=palmW.dot(inwardRef);
+      if(Math.abs(di)>0.45){ if(di<0) palmW.negate(); }
+      else if(palmW.y > 0) palmW.negate();
+    }
     hdN.updateMatrixWorld(true);
     const qh=hdN.getWorldQuaternion(new THREE.Quaternion());
     const palmLocal=palmW.applyQuaternion(qh.clone().invert()).normalize();
@@ -6078,10 +6213,12 @@ function makeProcAnim(root, anims){
   if(hips){ hips.position.copy(DP.rest['J_Bip_C_Hips'].p); hips.position.y+=bobHz;
             dpMul(hips,'y',hipYaw); }
   // ноги (противофаза: L phase, R phase+π) — калибровка персидная
+  // v67: юбка VRoid — амплитуда маха бедра 72% (нога внутри ткани)
+  const lAmp=(DP.root&&DP.root.userData&&DP.root.userData.dpSkirt)?0.72:1;
   for(const [side,sw,kn,ft] of [['L',DP.swingL,DP.kneeL,footL],
                                 ['R',DP.swingR,DP.kneeR,footR]]){
     n=dpSet('J_Bip_'+side+'_UpperLeg');
-    if(n) dpMul(n,C['hipSwing'+side].ax,C['hipSwing'+side].s*(sw+airHip));
+    if(n) dpMul(n,C['hipSwing'+side].ax,C['hipSwing'+side].s*(sw*lAmp+airHip));
     n=dpSet('J_Bip_'+side+'_LowerLeg');
     if(n) dpMul(n,C['knee'+side].ax,C['knee'+side].s*(Math.max(0,kn)+airKnee));
     n=dpSet('J_Bip_'+side+'_Foot');
@@ -6722,7 +6859,9 @@ function crosswalk(cx,cz,horiz,w,d){
   const m=new THREE.Mesh(new THREE.PlaneGeometry(ww,dd),
     new THREE.MeshLambertMaterial({map:tex}));
   m.rotation.x=-Math.PI/2;
-  m.position.set(cx,0.09,cz);
+  // v66: краска зебры 0.06 (1 см над улицей 0.05; раньше 0.09 — при старом
+  // поле 0 обувь целиком уходила под непрозрачную краску перехода)
+  m.position.set(cx,0.06,cz);
   m.receiveShadow=true;
   G.scene.add(m);
 }
@@ -6733,6 +6872,7 @@ function roadPlane(x0,z0,x1,z1,mat,y){
   m.position.set((x0+x1)/2, y||0.022, (z0+z1)/2);
   m.receiveShadow=true;
   G.scene.add(m);
+  addCover(x0,z0,x1,z1,y||0.022);   // v66: пол = верх асфальта, не земля под ним
 }
 
 // ---------- уличный фонарь + провода ----------
@@ -6870,6 +7010,9 @@ function makePerson(key, name, path, speed, dialog, v){
   // задушенными амплитудами, что у Давины (v34). Инстанс ПОСЛЕ
   // applyPersonaVariant — сутулость/чиби-голова входят в rest-кэш; физика
   // одежды (подол/шнурки) строится на геометрии этого инстанса.
+  // v67: юбки/платья VRoid — шаг короче на 28%: нога при ходьбе не пробивает
+  // ткань юбки (разрез/«конус» спереди у Мины/Рэй/Дзюн/Саори/Мио)
+  if(VRM_SKIRT_KEYS[key]) obj.userData.dpSkirt=true;
   const proc=makeProcAnim(obj, (G.personaAnims&&G.personaAnims[key])||[]);
   // v43 M2→v64.4: трость — ХВАТ В IDLE-ПОЗЕ (механика «персонаж держит
   // предмет рукой»). v43 калибровала мир-вертикаль по позе ШАГА (t=1/60
@@ -6922,8 +7065,12 @@ function makePerson(key, name, path, speed, dialog, v){
       w.obj.rotation.y=Math.atan2(dx,dz);
       w.moving=true;
     }
-    // v44: призрак не стоит на земле — плывёт (лёгкий боб по синусу)
-    w.obj.position.y = w.hover ? (0.045+Math.sin(w.t*0.9)*0.028) : 0;
+    // v44: призрак не стоит на земле — плывёт (лёгкий боб по синусу).
+    // v66: y — по фактическому покрытию (тротуар 0.15, улица 0.05, пол
+    // лавки 0.075): раньше y=0 всегда, и ступни NPC тонули под плитами
+    w.obj.position.y = w.hover
+      ? groundAt(w.obj.position.x, w.obj.position.z)+0.045+Math.sin(w.t*0.9)*0.028
+      : groundAt(w.obj.position.x, w.obj.position.z);
     proc.update(dt, {moving:w.moving, run:false, onGround:true, vy:0});
   };
   G.walkers.push(w);
@@ -7716,6 +7863,10 @@ function makeShop(){
   const floor=new THREE.Mesh(new THREE.BoxGeometry(SHOP_X1-SHOP_X0-0.4,0.06,SHOP_ZF-SHOP_ZB-0.55), woodD);
   floor.position.set(34,0.045,(SHOP_ZB+SHOP_ZF)/2+0.1); floor.receiveShadow=true;
   G.scene.add(floor);
+  // v66: пол лавки как покрытие (верх 0.075) — Давина/Томо/призрак стоят
+  // НА деревянном полу, а не на 7.5 см ниже (в земле под ним)
+  addCover(34-(SHOP_X1-SHOP_X0-0.4)/2, (SHOP_ZB+SHOP_ZF)/2+0.1-(SHOP_ZF-SHOP_ZB-0.55)/2,
+           34+(SHOP_X1-SHOP_X0-0.4)/2, (SHOP_ZB+SHOP_ZF)/2+0.1+(SHOP_ZF-SHOP_ZB-0.55)/2, 0.075);
   // стены: задняя (к станции), левая, правая, фасад с дверным проёмом
   const back=new THREE.Mesh(new THREE.BoxGeometry(SHOP_X1-SHOP_X0,SHOP_H,0.28), wallMat);
   back.position.set(34,SHOP_H/2,SHOP_ZB+0.14); back.castShadow=back.receiveShadow=true; G.scene.add(back);
@@ -8242,6 +8393,7 @@ function makePigeon(x,z){
     const px=G.player.pos;
     if(st.mode==='peck'){
       head.position.y=0.155+Math.max(0,Math.sin(st.t*3.1))*0.05;
+      grp.position.y=groundAt(grp.position.x, grp.position.z);  // v66: пол-покрытие
       if(px){
         const dx=px.x-grp.position.x, dz=px.z-grp.position.z;
         if(dx*dx+dz*dz<3.4*3.4){
@@ -8261,6 +8413,7 @@ function makePigeon(x,z){
     } else { // 'walk': не спеша возвращается на своё место у станции
       const dx=st.orig[0]-grp.position.x, dz=st.orig[1]-grp.position.z;
       const d=Math.hypot(dx,dz);
+      grp.position.y=groundAt(grp.position.x, grp.position.z);  // v66: пол-покрытие
       if(d<0.15){ st.mode='peck'; grp.rotation.y=Math.random()*6.28; }
       else {
         grp.position.x+=dx/d*0.55*dt; grp.position.z+=dz/d*0.55*dt;
