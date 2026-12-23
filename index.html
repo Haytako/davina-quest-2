@@ -4269,6 +4269,8 @@ html,body{background:#0c0f14;overflow:hidden;font-family:'Segoe UI',system-ui,sa
  "npc_kenji": "assets/npc_kenji.glb",
  "npc_rei": "assets/npc_rei.glb",
  "npc_daichi": "assets/npc_daichi.glb",
+ "npc_spirit_past": "assets/npc_spirit_past.glb",
+ "npc_spirit_future": "assets/npc_spirit_future.glb",
  "PineTree_Snow_1": "assets/nature/PineTree_Snow_1.glb",
  "PineTree_Snow_2": "assets/nature/PineTree_Snow_2.glb",
  "PineTree_Snow_3": "assets/nature/PineTree_Snow_3.glb",
@@ -4926,7 +4928,8 @@ function loadPersonas(done){
   // тело/причёска/одежда (купол-«скальп» в файле — без лысых макушек)
   const PERSONA_KEYS=['davina','npc_tatsumi','npc_gaku','npc_saori',
                       'npc_maruyama','npc_tomo','npc_mina','npc_jun',
-                      'npc_tsuba','npc_mio','npc_kenji','npc_rei','npc_daichi'];
+                      'npc_tsuba','npc_mio','npc_kenji','npc_rei','npc_daichi',
+                      'npc_spirit_past','npc_spirit_future'];
   const names=PERSONA_KEYS.filter(k=>DQ_ASSETS[k]);
   let left=names.length;
   G.personas={}; G.personaAnims={};
@@ -5104,7 +5107,7 @@ function applyPersonaVariant(obj, v){
     }
   }
   if(headBone && v.cap!==null){
-    const capMat=new THREE.MeshLambertMaterial({color:new THREE.Color(v.cap!==undefined?v.cap:0x3A3F4A)});
+    const capMat=new THREE.MeshLambertMaterial({color:new THREE.Color(v.cap!==undefined?v.cap:null)});
     const cap=new THREE.Group(); cap.name='NPC_Cap';
     const R0=headW!=null?Math.min(0.128,Math.max(0.086,headW*1.16)):0.088;
     const dome=new THREE.Mesh(new THREE.SphereGeometry(R0,14,10,0,Math.PI*2,0,Math.PI*0.52), capMat);
@@ -5153,20 +5156,35 @@ function applyPersonaVariant(obj, v){
     }
   }
   if(headBone && v.glasses){
+    // v68: посадка по ФАКТИЧЕСКИМ глазам. У VRoid есть кости-якоря глаз
+    // J_Adj_L/R_FaceEye (в head-local y≈0.05–0.07, z≈0.02 — у каждой модели
+    // своё). Фиксированные 0.098/0.092 под фабричный пивот сажали оправу на
+    // надбровье («деду с тростью опустить ниже и чуть вперёд»). Середина
+    // между глазными костями даёт Y; Z = глаз + стекло/оправа вперёд.
+    let gy=0.098, gz=0.092;                       // фолбэк — как было (фабрика)
+    const eL=obj.getObjectByName('J_Adj_L_FaceEye')||obj.getObjectByName('J_Sec_L_Eye');
+    const eR=obj.getObjectByName('J_Adj_R_FaceEye')||obj.getObjectByName('J_Sec_R_Eye');
+    if(eL&&eR){
+      headBone.updateMatrixWorld(true); eL.updateMatrixWorld(true); eR.updateMatrixWorld(true);
+      const pL=headBone.worldToLocal(eL.getWorldPosition(new THREE.Vector3()));
+      const pR=headBone.worldToLocal(eR.getWorldPosition(new THREE.Vector3()));
+      gy=(pL.y+pR.y)/2;
+      gz=(pL.z+pR.z)/2+0.078;
+    }
     const gm=new THREE.MeshLambertMaterial({color:new THREE.Color(v.glasses===true?0x1e1e26:v.glasses)});
     const gl=new THREE.Group(); gl.name='NPC_Glasses';
     const lensMat=new THREE.MeshBasicMaterial({color:0xbfd8e8, transparent:true, opacity:0.20, depthWrite:false});
     for(const sx of [-1,1]){
       const rim=new THREE.Mesh(new THREE.TorusGeometry(0.031,0.005,6,14), gm);
-      rim.position.set(sx*0.038,0.098,0.092);
+      rim.position.set(sx*0.038,gy,gz);
       const lens=new THREE.Mesh(new THREE.CircleGeometry(0.028,12), lensMat);
-      lens.position.set(sx*0.038,0.098,0.093);
+      lens.position.set(sx*0.038,gy,gz+0.001);
       const temple=new THREE.Mesh(new THREE.BoxGeometry(0.006,0.005,0.095), gm);
-      temple.position.set(sx*0.063,0.104,0.042);
+      temple.position.set(sx*0.063,gy+0.006,gz-0.051);
       gl.add(rim,lens,temple);
     }
     const bridge=new THREE.Mesh(new THREE.BoxGeometry(0.026,0.005,0.006), gm);
-    bridge.position.set(0,0.104,0.095);
+    bridge.position.set(0,gy+0.006,gz+0.003);
     gl.add(bridge);
     headBone.add(gl);
   }
@@ -6027,70 +6045,83 @@ function makeProcAnim(root, anims){
     hdN2.quaternion.copy(DP.rest['J_Bip_'+side+'_Hand'].q);
     shN.updateMatrixWorld(true);
   }
-  // --- кисти/предплечья: ладонь внутрь (к бедру), без скручивания запястья ---
-  // Маркер ладони: нормаль плоскости кисти cross(ось предплечья, spread пальцев).
-  // Знак — по направлению запечённого курса пальцев (кончики идут к ладони;
-  // сам большой палец в этой модели лежит вдоль ладони и маркером быть не может).
-  // Разворот: roll вокруг продольной оси — 30% номинала на LowerArm (знак пробой
-  // по маркеру ладони), остаток — ТОЧНЫЙ добор на кисти каждый кадр в
-  // updateDavinaProc, чтобы махи/бег не выворачивали ладонь наружу.
-  const NOM_ROLL=90*DP_D;
-  const _tp=new THREE.Vector3(), _fp=new THREE.Vector3();
-  for(const side of ['L','R']){
-    const ua='J_Bip_'+side+'_UpperArm', la='J_Bip_'+side+'_LowerArm', hd='J_Bip_'+side+'_Hand';
-    const uaN=DP.bones[ua], laN=DP.bones[la], hdN=DP.bones[hd];
-    const i1=DP.bones['J_Bip_'+side+'_Index1'], i2=DP.bones['J_Bip_'+side+'_Index2'],
-          l1=DP.bones['J_Bip_'+side+'_Little1'];
-    if(!uaN||!laN||!hdN||!i1||!i2||!l1) continue;
-    const wp=(b)=>{ const v=new THREE.Vector3(); b.getWorldPosition(v); return v; };
-    // (a) маркер ладони в локальных координатах кисти (в rest)
-    i1.updateMatrixWorld(true);
-    const faW=wp(hdN).sub(wp(laN)).normalize();          // ось предплечья
-    const spW=wp(i1).sub(wp(l1)).normalize();            // к указательному краю
-    const nW=new THREE.Vector3().crossVectors(faW,spW).normalize();
-    const palmW=nW.clone();
-    // VRM T-pose: ОБЕ ладони смотрят вниз (−Y). Кандидат нормали смотрит
-    // вверх — это тыльная сторона, разворачиваем. (Тест «куда идёт курс
-    // пальцев» ненадёжен: курс запечён от вырожденного референса.)
-    // v67: у VRoid-моделей rest — A-поза, ладони смотрят ВНУТРЬ к бёдрам
-    // (нормаль почти горизонтальна, y≈0 — тест по y неустойчив: у части
-    // моделей знак переворачивался, и покадровая компенсация выворачивала
-    // кисть на 180°). Знак по «внутрь к бедру» при |dot|>0.45, иначе по y.
-    {
-      const inwardRef=_tp.copy(C['side'+side]).multiplyScalar(-1);
-      const di=palmW.dot(inwardRef);
-      if(Math.abs(di)>0.45){ if(di<0) palmW.negate(); }
-      else if(palmW.y > 0) palmW.negate();
+  // --- кисти/предплечья: ладонь внутрь — калибровка ПО БОЛЬШОМУ ПАЛЬЦУ ---
+  // v68: прежняя цепочка «маркер ладони cross(предплечье,разброс) + эвристика
+  // знака + точный добор на кисти каждый кадр» дважды ломалась на живых
+  // моделях (v66: тест по y; v67: тест «внутрь к бедру»): стороны
+  // сворачивались в ОДНУ мировую сторону (левая большой палец наружу, правая
+  // внутрь), а большой угол кости кисти скручивал манжету рукава
+  // («перекрученная тряпка»). Новое правило — без выводов о ладони. Анатомия:
+  // при опущенных руках большой палец смотрит ВПЕРЁД у ОБЕИХ рук (ладонь
+  // сама ложится к бедру). Калибровка ОДИН раз, в фактической hang-позе
+  // этой модели: замеряем направление большого пальца (Thumb3→), добираем
+  // roll вокруг продольной оси так, чтобы палец смотрел вперёд. Угол делится
+  // 30% LowerArm / 70% кисть и хранится как ПОСТОЯННЫЙ joint-space оффсет —
+  // в кадре нечего пересчитывать, расходиться нечему. У VRoid rest — T-поза
+  // ладонями вниз, палец вперёд: добор выходит малым (единицы градусов).
+  {
+    const _tp=new THREE.Vector3();
+    for(const side of ['L','R']){
+      const ua='J_Bip_'+side+'_UpperArm', la='J_Bip_'+side+'_LowerArm', hd='J_Bip_'+side+'_Hand';
+      const uaN=DP.bones[ua], laN=DP.bones[la], hdN=DP.bones[hd];
+      if(!uaN||!laN||!hdN) continue;
+      const thN=DP.bones['J_Bip_'+side+'_Thumb3']||DP.bones['J_Bip_'+side+'_Thumb2'];
+      const wp=(b)=>{ const v=new THREE.Vector3(); b.getWorldPosition(v); return v; };
+      const axHand=dpTwistAxis(hdN,'J_Bip_'+side+'_Middle3');
+      const axLow =dpTwistAxis(laN,'J_Bip_'+side+'_Middle3');
+      if(thN){
+        const hangC=C['armHang'+side];
+        // (a) фактическая hang-поза этой модели (оси — те же, что и в кадре)
+        uaN.quaternion.copy(DP.rest[ua].q); dpMul(uaN,hangC.ax,hangC.s*72*DP_D);
+        laN.quaternion.copy(DP.rest[la].q);
+        hdN.quaternion.copy(DP.rest[hd].q);
+        uaN.updateMatrixWorld(true);
+        // (b) замер в мире: ось предплечья и направление большого пальца
+        const faW=wp(hdN).sub(wp(laN)).normalize();
+        const tW=wp(thN).sub(wp(hdN)).normalize();
+        const tP=tW.clone().addScaledVector(faW,-tW.dot(faW));   // ⊥ оси предплечья
+        const fP=fwd.clone().addScaledVector(faW,-fwd.dot(faW));
+        const lt=tP.length(), lf=fP.length();
+        let ang=0;
+        if(lt>1e-6&&lf>1e-6){
+          tP.divideScalar(lt); fP.divideScalar(lf);
+          ang=Math.atan2(_tp.crossVectors(tP,fP).dot(faW),
+                         Math.max(-1,Math.min(1,tP.dot(fP))));
+        }
+        // (c) dpMul крутит вокруг оси В ЛОКАЛЬНОМ фрейме кости: в мире это
+        // (qкости ⊗ ось). Если локальная ось смотрит встречно предплечью —
+        // знак угла переворачивается.
+        const signLocal=(node,ax)=>{
+          const w=DP_AX[ax].clone()
+            .applyQuaternion(node.getWorldQuaternion(new THREE.Quaternion()));
+          return w.dot(faW)>=0?1:-1;
+        };
+        C['lowRoll'+side]={ax:axLow, ang:signLocal(laN,axLow)*ang*0.30};
+        C['palm'+side]  ={ax:axHand, ang:signLocal(hdN,axHand)*ang*0.70};
+        // rest обратно (кадр всё равно перезаписывает)
+        uaN.quaternion.copy(DP.rest[ua].q);
+        laN.quaternion.copy(DP.rest[la].q);
+        hdN.quaternion.copy(DP.rest[hd].q);
+        uaN.updateMatrixWorld(true);
+      } else {
+        // фабрика без Thumb-костей — прежний маркер (v66) как фолбэк
+        const i1=DP.bones['J_Bip_'+side+'_Index1'], l1=DP.bones['J_Bip_'+side+'_Little1'];
+        if(!i1||!l1) continue;
+        i1.updateMatrixWorld(true);
+        const faW=wp(hdN).sub(wp(laN)).normalize();
+        const spW=wp(i1).sub(wp(l1)).normalize();
+        const palmW=new THREE.Vector3().crossVectors(faW,spW).normalize();
+        const inwardRef=_tp.copy(C['side'+side]).multiplyScalar(-1);
+        const di=palmW.dot(inwardRef);
+        if(Math.abs(di)>0.45){ if(di<0) palmW.negate(); }
+        else if(palmW.y > 0) palmW.negate();
+        hdN.updateMatrixWorld(true);
+        const qh=hdN.getWorldQuaternion(new THREE.Quaternion());
+        const palmLocal=palmW.applyQuaternion(qh.clone().invert()).normalize();
+        C['palm'+side]={dir:palmLocal, ax:axHand, ang:0};
+        C['lowRoll'+side]={ax:axLow, ang:0};
+      }
     }
-    hdN.updateMatrixWorld(true);
-    const qh=hdN.getWorldQuaternion(new THREE.Quaternion());
-    const palmLocal=palmW.applyQuaternion(qh.clone().invert()).normalize();
-    const axHand=dpTwistAxis(hdN,'J_Bip_'+side+'_Middle3');
-    const axLow =dpTwistAxis(laN,'J_Bip_'+side+'_Middle3');
-    C['palm'+side]={dir:palmLocal, ax:axHand};
-    C['lowRoll'+side]={ax:axLow, ang:0};
-    // (b) знак roll предплечья — пробой по маркеру ладони (цель: внутрь к бедру)
-    const hangC=C['armHang'+side], elbC=C['elbow'+side];
-    const inward=_tp.copy(C['side'+side]).multiplyScalar(-1);
-    const palmScore=()=>{
-      uaN.updateMatrixWorld(true);
-      hdN.getWorldQuaternion(_dpQ1);
-      return _fp.copy(palmLocal).applyQuaternion(_dpQ1).normalize().dot(inward);
-    };
-    const setLow=(sg)=>{
-      uaN.quaternion.copy(DP.rest[ua].q); dpMul(uaN,hangC.ax,hangC.s*72*DP_D);
-      laN.quaternion.copy(DP.rest[la].q); dpMul(laN,elbC.ax,elbC.s*12*DP_D);
-      dpMul(laN,axLow, sg*NOM_ROLL*0.30);
-      hdN.quaternion.copy(DP.rest[hd].q);
-    };
-    setLow(1);  const s1=palmScore();
-    setLow(-1); const s2=palmScore();
-    C['lowRoll'+side].ang=((s1>=s2)?1:-1)*NOM_ROLL*0.30;
-    // rest обратно (кадр всё равно перезаписывает)
-    uaN.quaternion.copy(DP.rest[ua].q);
-    laN.quaternion.copy(DP.rest[la].q);
-    hdN.quaternion.copy(DP.rest[hd].q);
-    uaN.updateMatrixWorld(true);
   }
   let d;
   d=dpProbe('J_Bip_C_Spine','x',0.30);
@@ -6246,35 +6277,13 @@ function makeProcAnim(root, anims){
     if(n){ dpMul(n,C['elbow'+side].ax,C['elbow'+side].s*eb);
            if(C['lowRoll'+side]) dpMul(n,C['lowRoll'+side].ax,C['lowRoll'+side].ang);
            dpMul(n,C['armSwing'+side].ax,C['armSwing'+side].s*idleSway); }
-    // кисть: ТОЧНЫЙ разворот ладони внутрь каждый кадр — мах/бег не выворачивают
+    // кисть: ПОСТОЯННЫЙ joint-space оффсет (v68, калибровка по большому
+    // пальцу — см. makeProcAnim). dpMul право-мультипликативен: оффсет жёстко
+    // едет с костью при махах/беге, покадровых проб нет — нечему расходиться
+    // (v66/v67 выворачивали кисти: стороны сворачивались в одну мировую
+    // сторону, а большой угол кости скручивал манжету рукава).
     n=dpSet('J_Bip_'+side+'_Hand');
-    if(n&&C['palm'+side]){
-      const P=C['palm'+side];
-      const hdN=DP.bones['J_Bip_'+side+'_Hand'];
-      const uaN=DP.bones['J_Bip_'+side+'_UpperArm'];
-      uaN.updateMatrixWorld(true);
-      hdN.getWorldQuaternion(_dpQ1);
-      const pw=_dpV1.copy(P.dir).applyQuaternion(_dpQ1).normalize();     // ладонь (мир)
-      if(DP.root) DP.root.getWorldQuaternion(_dpQ2);
-      _dpQ3.copy(_dpQ2).invert();                                        // мир → root-local
-      const pl=_dpV2.copy(pw).applyQuaternion(_dpQ3).normalize();
-      const laN2=DP.bones['J_Bip_'+side+'_LowerArm'];
-      // ось вращения = мировое направление ЛОКАЛЬНОЙ оси кисти (P.ax):
-      // локальная ось может быть направлена встречно оси предплечья —
-      // знак угла обязан совпадать с направлением dpMul(P.ax, ang)
-      const fa=_dpV5.copy(DP_AX[P.ax]).applyQuaternion(_dpQ1).normalize().applyQuaternion(_dpQ3);
-      const tgt=_dpV6.copy(C['side'+side]).multiplyScalar(-1);           // внутрь к бедру
-      _dpV7.copy(pl).addScaledVector(fa,-pl.dot(fa));
-      _dpV8.copy(tgt).addScaledVector(fa,-tgt.dot(fa));
-      const l1=_dpV7.length(), l2=_dpV8.length();
-      if(l1>1e-6&&l2>1e-6){
-        _dpV7.divideScalar(l1); _dpV8.divideScalar(l2);
-        let ang=Math.acos(Math.max(-1,Math.min(1,_dpV7.dot(_dpV8))));
-        _dpV9.crossVectors(_dpV7,_dpV8);
-        if(_dpV9.dot(fa)<0) ang=-ang;
-        dpMul(n,P.ax,ang);
-      }
-    }
+    if(n&&C['palm'+side]) dpMul(n,C['palm'+side].ax,C['palm'+side].ang);
   }
   // плечевые кости (Shoulder) — статичны (rest), плащ держит форму
 
@@ -7529,7 +7538,7 @@ function buildCity(){
         HAIR_INK=0x26262E, HAIR_SAPPHIRE=0x2E3140, HAIR_AUBURN=0x6A3E42;
   peopleSpecs.push(
     {k:'npc_mina', n:'Мина',  path:[[14.3,-130],[14.3,-65.5],[14.3,-36.5],[14.3,-100]], spd:1.0,
-     v:{h:1.66, sh:0.004, cap:0x8A3A2E, scarf:0xC98080,
+     v:{h:1.66, sh:0.004, cap:null, scarf:0xC98080,
         tints:[['HAIR',0x8A5A2E],['Onepiece',0x1F2A44],['Bottoms_01_CLOTH',0x6A6E7C],
                ['EyeIris',0x6A4A2A],['SKIN',0xD8B79E],['FaceMouth',0xB45A5A]]},
      dlg:'Добрый вечер! Идите на север — там лавка «Маруяма и Куроганэ» под стеной станции: приставки, картриджи, диски. Дверь светится.'},
@@ -7545,7 +7554,7 @@ function buildCity(){
         tints:[['HAIR',HAIR_COAL],['Tops_01_CLOTH',0x1F2A44],['Bottoms_01_CLOTH',0x262A30],['Shoes_01_CLOTH',0xC8B494]]},
      dlg:'Виадук Собу-линии стоит тут с довоенных лет. Электрический город вырос из лавок под его арками — Маруяма был из первых.'},
     {k:'npc_jun', n:'Дзюн', path:[[14.3,30],[14.3,90],[14.3,150],[14.3,110],[14.3,60]], spd:1.05,
-     v:{h:1.63, sh:0.005, cap:0x3A5A6E,
+     v:{h:1.63, sh:0.005, cap:null,
         tints:[['HAIR',HAIR_BROWN],['Tops_01_CLOTH',0xD8CCB6],['Bottoms_01_CLOTH',0x2E333A],
                ['Shoes_01_CLOTH',0x2E2A28],['EyeIris',0x4A6A3A],['SKIN',0xDCAE96],['FaceMouth',0xB85A5A]]},
      dlg:'На юг — переулки с автоматами и старые лавки компонентов. А за городом холмы и дорога на юго-запад.'},
@@ -7555,7 +7564,7 @@ function buildCity(){
         tints:[['HAIR',HAIR_SILVER],['FaceBrow',0xC2C2C6],['Tops_01_CLOTH',0x5A4632],['Bottoms_01_CLOTH',0x2E333A],['SKIN',0xC9B6AB]]},
      dlg:'Смотри — главная ёлка у станции. Говорят, в полночь с неё падает первый настоящий снег. Маруяма с напарником её сами наряжали, в 88-м.'},
     {k:'npc_tatsumi', n:'Сора', path:[[-40,-36],[-80,-36],[-120,-36],[-80,-35],[-40,-35]], spd:1.0,
-     v:{h:1.69, male:1, cap:0x2E2A26, style:'short', hs:{t3:0.8}, hsBackOff:1, beard:0x3A3630,
+     v:{h:1.69, male:1, cap:null, style:'short', hs:{t3:0.8}, hsBackOff:1, beard:0x3A3630,
         noStrings:1, neckW:1.14,
         tints:[['HAIR',HAIR_DARK],['Tops_01_CLOTH',0xC8B494],['Bottoms_01_CLOTH',0x2E333A],['SKIN',0xD8A98C]]},
      dlg:'Ясукуни-дори — широкая поперечная. Слева офисы, справа живые кварталы.'},
@@ -7565,7 +7574,7 @@ function buildCity(){
                ['Shoes_01_CLOTH',0x3A3238],['EyeIris',0x8A3A3A],['SKIN',0xEAD6C6],['FaceMouth',0xC25A6A]]},
      dlg:null},
     {k:'npc_saori', n:'Ая', path:[[-14.3,90],[-14.3,140],[-14.3,100],[-14.3,60]], spd:1.0,
-     v:{h:1.56, sh:0.003, cap:0x5E3A4A, style:'ponytail',
+     v:{h:1.56, sh:0.003, cap:null, style:'ponytail',
         tints:[['HAIR',HAIR_INK],['Tops_01_CLOTH',0xC8B494],['Bottoms_01_CLOTH',0x3E3E4A],['SKIN',0xE2C0A8]]},
      dlg:null},
     {k:'npc_gaku', n:'Гаку', path:[[40,-36],[80,-36],[120,-36],[80,-35],[40,-35]], spd:1.1,
@@ -7574,7 +7583,7 @@ function buildCity(){
         tints:[['HAIR',HAIR_MOCHA],['Tops_01_CLOTH',0x5A4632],['Bottoms_01_CLOTH',0x1F2A44],['Shoes_01_CLOTH',0x8E8E98],['SKIN',0xC9A182]]},
      dlg:null},
     {k:'npc_gaku', n:'Нори', path:[[-120,-36.3],[-170,-36.3],[-140,-36],[-100,-36]], spd:0.9,
-     v:{h:1.60, male:1, cap:0x3A4A3E, style:'short', hs:{t3:0.82}, hsBackOff:1, noStrings:1,
+     v:{h:1.60, male:1, cap:null, style:'short', hs:{t3:0.82}, hsBackOff:1, noStrings:1,
         tints:[['HAIR',HAIR_RUST],['Tops_01_CLOTH',0x2E333A],['Bottoms_01_CLOTH',0x262A30]]},
      dlg:null},
     {k:'npc_tsuba', n:'Цуба', path:[[14.3,238],[14.3,218],[14.3,232],[14.3,225]], spd:0.85,
@@ -7617,6 +7626,16 @@ function buildCity(){
                ['Shoes_01_CLOTH',0xC8B494]]},
      dlg:['Бордовая куртка — как у отца в девяностых. Он говорил, Акихабара тогда гудела иначе.',
           "Если найдёшь аркаду с «Davina's Quest» — сыграй за меня. Мне до закрытия ещё дежурить."]},
+
+    // v68: Духи Рождества — прошлого и будущего (VRoid-модели игрока).
+    // Стоят у главной ёлки станции (TREE_POS), плывут над землёй (hover) и
+    // смотрят друг на друга (lookAt), как будто ведут немой разговор.
+    {k:'npc_spirit_past', n:'Дух прошлого', path:[[-41.2,-127.0]], spd:0.001,
+     v:{h:1.72, hover:1, cap:null, lookAt:[-34.8,-129.0]},
+     dlg:'Я — дух Рождества прошлого. Помню лавку молодой: Маруяма и Куроганэ спорили до утра, какой картридж завезти первым. И ёлка здесь стояла уже тогда.'},
+    {k:'npc_spirit_future', n:'Дух будущего', path:[[-34.8,-129.0]], spd:0.001,
+     v:{h:1.76, hover:1, cap:null, lookAt:[-41.2,-127.0]},
+     dlg:'Я — дух Рождества будущего. В сочельник аркада у станции включает игру сама, а с этой ёлки в полночь падает первый настоящий снег. Что загадаешь — то и увидишь.'},
 
   );
 }
@@ -8248,7 +8267,7 @@ function addCrowdSpecs(){
   peopleSpecs.push(
     // отаку у витрин Радио Кайкан: стоят, разглядывают (lookAt на фасад)
     {k:'npc_tatsumi', n:'Отаку Син', path:[[16.2,-118],[16.2,-102]], spd:0.55,
-     v:{h:1.70, male:1, cap:0x3A3430, style:'buzz', hs:{t3:0.75}, hsBackOff:1, noStrings:1,
+     v:{h:1.70, male:1, cap:null, style:'buzz', hs:{t3:0.75}, hsBackOff:1, noStrings:1,
         lookAt:[-26,-110], pause:[2.5,4.5],
         tints:[['HAIR',HAIR_COAL],['Tops_01_CLOTH',0x6B2230],['Bottoms_01_CLOTH',0x2E333A],
                ['SKIN',0xE2C0A8]]},
@@ -8281,7 +8300,7 @@ function addCrowdSpecs(){
      dlg:'Сочельник в Токио — это как Рождество и свидание в одном. Курицу заказали? Мне KFC!'},
     // мейд-кафе раздаёт флаеры у станции (контраст к инди-студии Масато из П-2)
     {k:'npc_saori', n:'Мэй из «Неко Няна»', path:[[-8,-156],[-8,-166]], spd:0.35,
-     v:{h:1.50, cap:0x2A2A34, dress:1, style:'twin', muffs:0xE8E8F0,
+     v:{h:1.50, cap:null, dress:1, style:'twin', muffs:0xE8E8F0,
         lookAt:[0,-186], pause:[2,4],
         tints:[['HAIR',HAIR_BLOND],['Onepiece',0x2A2A34],['Bottoms_01_CLOTH',0x3A3A44],
                ['SKIN',0xEAD6C6],['FaceMouth',0xC26A7A]]},
@@ -8293,10 +8312,10 @@ function addCrowdSpecs(){
 const CAROLER_POS=[24.4,-167.2];
 function addCarolers(){
   const base=[
-    {k:'npc_tsuba', n:'Аки',  h:1.18, cap:0x8A3A2E, off:[-0.6,0.4]},
-    {k:'npc_mio',   n:'Саки', h:1.14, cap:0x2E5A3E, off:[-0.2,1.0]},
-    {k:'npc_tsuba', n:'Рэн',  h:1.22, cap:0x3A4A6E, off:[0.5,0.3]},
-    {k:'npc_mio',   n:'Юта',  h:1.20, cap:0x6E3A4A, off:[1.0,0.9]},
+    {k:'npc_tsuba', n:'Аки',  h:1.18, cap:null, off:[-0.6,0.4]},
+    {k:'npc_mio',   n:'Саки', h:1.14, cap:null, off:[-0.2,1.0]},
+    {k:'npc_tsuba', n:'Рэн',  h:1.22, cap:null, off:[0.5,0.3]},
+    {k:'npc_mio',   n:'Юта',  h:1.20, cap:null, off:[1.0,0.9]},
   ];
   const dlg=[
     '«В зале снежок, в лавке — огонёк…» — поют вразнобой, тянут друг друга за рукава.',
