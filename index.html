@@ -4871,53 +4871,80 @@ function cloneSkinned(src){
 //      больше не выглядит дыркой (видна внутренняя сторона).
 const VRM_SKIRT_KEYS={npc_mina:1,npc_rei:1,npc_jun:1,npc_saori:1,npc_mio:1};
 function dpVRoidFit(key, root){
-  const skirt=!!VRM_SKIRT_KEYS[key];
   const _ss=(a,b,x)=>{ const t=Math.min(1,Math.max(0,(x-a)/(b-a))); return t*t*(3-2*t); };
+  let skirtFlag=!!VRM_SKIRT_KEYS[key];
   root.traverse(o=>{
     if(!o.isMesh || !o.geometry || !o.material) return;
     const multi=Array.isArray(o.material);
     const mats=multi?o.material:[o.material];
     for(const m of mats){ if(m && m.side===THREE.FrontSide) m.side=THREE.DoubleSide; }
     const geo=o.geometry;
-    if(!multi || !geo.index || !geo.attributes.position || !geo.attributes.normal ||
-       !geo.groups.length || geo.userData.dpVRoidFit) return;
-    const pos=geo.attributes.position, nor=geo.attributes.normal, idx=geo.index.array;
+    if(!geo.attributes.position || !geo.attributes.normal || geo.userData.dpVRoidFit) return;
+    // v69: GLTFLoader делит multi-primitive VRoid-меш на ДЕТЕЙ с одиночным
+    // материалом (geometry.groups пуст) — v67 обрабатывала только multi-меши
+    // и ни разу не сработала ни на одной модели (fitted:0 в диагностике).
+    // Теперь одиночные меши тоже: роль одежды берём от имени материала.
+    const isTopM=(nm)=>/Tops|Onepiece/.test(nm), isBotM=(nm)=>/Bottoms/.test(nm);
+    if(multi && !(geo.index && geo.groups.length)) return;
+    const pos=geo.attributes.position, nor=geo.attributes.normal,
+          idx=geo.index?geo.index.array:null;
     const NV=pos.count;
-    const dyT=new Float32Array(NV), dyB=new Float32Array(NV),
-          dr=new Float32Array(NV), inf=new Float32Array(NV);
-    let any=false;
-    for(const gr of geo.groups){
-      const m=mats[gr.materialIndex]; if(!m) continue;
-      const nm=m.name||'';
-      const isTop=/Tops/.test(nm), isBot=/Bottoms/.test(nm);
-      if(!isTop && !isBot) continue;
-      any=true;
-      for(let i=gr.start;i<gr.start+gr.count;i++){
-        const v=idx[i]; if(v<0||v>=NV) continue;
+    const role=new Uint8Array(NV);              // 0 ткань-нет, 1 Tops, 2 Bottoms
+    let any=false, topMinY=1e9;
+    const setRole=(r, i0, cnt, indexed)=>{
+      const n=cnt;
+      for(let k=0;k<n;k++){
+        const v=indexed?idx[i0+k]:i0+k;
+        if(v<0||v>=NV) continue;
+        if(role[v]===0) role[v]=r;
         const y=pos.getY(v);
-        if(isTop){
-          dyT[v]=Math.max(dyT[v], -0.020*(1-_ss(0.95,1.30,y)));
-          inf[v]=Math.max(inf[v], 0.003);
-        } else {
-          dyB[v]=Math.max(dyB[v], -0.012*(1-_ss(0.45,0.72,y)));
-          inf[v]=Math.max(inf[v], 0.004);
-          if(skirt) dr[v]=Math.max(dr[v], 0.028*(1-_ss(0.42,0.90,y)));
-        }
+        if(r===1 && y<topMinY) topMinY=y;
+        any=true;
       }
+    };
+    if(multi && geo.index && geo.groups.length){
+      for(const gr of geo.groups){
+        const m=mats[gr.materialIndex]; if(!m) continue;
+        const nm=m.name||'';
+        const r=isTopM(nm)?1:(isBotM(nm)?2:0);
+        if(!r) continue;
+        setRole(r, gr.start, gr.count, true);
+      }
+    } else {
+      const r=isTopM(mats[0]&&mats[0].name||'')?1:(isBotM(mats[0]&&mats[0].name||'')?2:0);
+      if(!r) return;
+      if(geo.index) setRole(r, 0, idx.length, true);
+      else setRole(r, 0, NV, false);
     }
     if(!any) return;
+    // v69: длинный верх — плащ/пальто/платье (подол ниже бедра, <0.85):
+    // радиальное расширение к подолу (нога при шаге остаётся в ткани) и
+    // гашение маха ног (dpSkirt) — как у юбок, но по геометрии, без ключей.
+    const longTop=(topMinY<0.85 && topMinY>0.05);
+    if(longTop) skirtFlag=true;
     for(let v=0;v<NV;v++){
-      if(!(dyT[v]||dyB[v]||dr[v]||inf[v])) continue;
-      const x=pos.getX(v), y0=pos.getY(v), z=pos.getZ(v);
+      const r=role[v]; if(!r) continue;
+      const x=pos.getX(v), y=pos.getY(v), z=pos.getZ(v);
       const nx=nor.getX(v), ny=nor.getY(v), nz=nor.getZ(v);
-      pos.setXYZ(v, x+x*dr[v]+nx*inf[v], y0+dyT[v]+dyB[v]+ny*inf[v], z+z*dr[v]+nz*inf[v]);
+      let dy=0, di=0, dr=0;
+      if(r===1){
+        dy=-0.020*(1-_ss(0.95,1.30,y));
+        di=0.003;
+        if(longTop) dr=0.030*(1-_ss(0.45,0.95,y));
+      } else {
+        dy=-0.012*(1-_ss(0.45,0.72,y));
+        di=0.004;
+        if(skirtFlag) dr=0.028*(1-_ss(0.42,0.90,y));
+      }
+      pos.setXYZ(v, x + x*dr + nx*di, y+dy+ny*di, z + z*dr + nz*di);
     }
     pos.needsUpdate=true;
     geo.computeBoundingSphere();
     geo.computeBoundingBox();
     geo.userData.dpVRoidFit=1;
-    console.log('dpVRoidFit:', key);
+    console.log('dpVRoidFit:', key, mats[0]&&mats[0].name, 'topMinY', isFinite(topMinY)?topMinY.toFixed(2):'-', 'longTop', longTop);
   });
+  if(skirtFlag) root.userData.dpSkirt=true;
 }
 
 function loadPersonas(done){
@@ -7630,7 +7657,7 @@ function buildCity(){
     // v68: Духи Рождества — прошлого и будущего (VRoid-модели игрока).
     // Стоят у главной ёлки станции (TREE_POS), плывут над землёй (hover) и
     // смотрят друг на друга (lookAt), как будто ведут немой разговор.
-    {k:'npc_spirit_past', n:'Дух прошлого', path:[[-41.2,-127.0]], spd:0.001,
+    {k:'npc_spirit_past', n:'Дух прошлого', path:[[-43.6,-125.6]], spd:0.001,
      v:{h:1.72, hover:1, cap:null, lookAt:[-34.8,-129.0]},
      dlg:'Я — дух Рождества прошлого. Помню лавку молодой: Маруяма и Куроганэ спорили до утра, какой картридж завезти первым. И ёлка здесь стояла уже тогда.'},
     {k:'npc_spirit_future', n:'Дух будущего', path:[[-34.8,-129.0]], spd:0.001,
@@ -7655,8 +7682,18 @@ function buildCity(){
 const SHOP_X0=29.7, SHOP_X1=38.3, SHOP_ZB=-190.4, SHOP_ZF=-182.0, SHOP_H=4.2;
 const SHOP_DOOR_X0=33.2, SHOP_DOOR_X1=34.8;
 const SHOP_POS=[34,-186.2], SHOP_DOOR=[34,-182.0], TREE_POS=[-38,-128];
+// v69 «Песнь первая»: искры-воспоминания Духа прошлого — золотые, кольцом
+// вокруг главной ёлки (радиус 5–7 м, вне кроны и стен). Текст = воспоминание,
+// показывается при сборе (updateQuest → s.userData.line).
+const SONG1_SPARKS=[
+  [-43.4,-126.8,'✦ 1984. Два ящика под аркой виадука: приставки и термос на двоих. Вывеску «Маруяма и Куроганэ» напишут позже.'],
+  [-33.0,-125.8,'✦ 1988. Главная ёлка станции: «нарядим сами — красивее заводского». Куросава держит лестницу, Маруяма крутит гирлянду.'],
+  [-36.2,-133.0,'✦ 1988. Ящик с новой аркадой. Наклейка: «DAVINA\'S QUEST». «Странное имя», — говорит Куросава. «Зато запоминается», — говорит Маруяма.'],
+  [-42.6,-131.8,'✦ 1992. Лавка гудит до утра: диски, картриджи, споры — какой картридж завезти первым. Старик улыбается в седую бороду.'],
+  [-40.0,-121.8,'✦ 1996. Куросава уходит с одним чемоданом. Маруяма не машет вслед — ставит на полку ещё одну приставку: «вернётся к Рождеству».']
+];
 const GHOST_POS=[33.3,-186.7], CAB_POS=[30.95,-188.55], SHOP_CLERK_POS=[36.3,-185.95];
-G.quest={stage:0, sparks:0, sparksTotal:0, init:false};
+G.quest={stage:0, sparks:0, sparksTotal:0, init:false, song:0, song1Got:0};
 
 function questToast(msg, ms){
   let t=document.getElementById('qtoast');
@@ -8120,6 +8157,28 @@ G.questOnTalk=(who)=>{
     setObj('Побудьте на площади у главной ёлки — продолжение следует');
     G.marker.position.set(TREE_POS[0],2.4,TREE_POS[1]+0.4);
     G.marker.userData.baseY=2.4;
+  } else if(G.quest.stage===4 && who.name==='Дух прошлого'){
+    // v69 «Песнь первая»: дух рассыпает воспоминания — золотые искры кольцом
+    G.quest.stage=5;
+    questToast('Дух поднимает руку — и прошлое рассыпается искрами вокруг ёлки…', 5600);
+    for(const [x,z,line] of SONG1_SPARKS){
+      const s=makeSpark(x,z,true);
+      s.userData.line=line;
+      G.sparks.push(s);
+    }
+    G.quest.sparksTotal=G.sparks.length; updSpk();
+    G.marker.visible=false;
+    setObj('Соберите воспоминания Духа прошлого (✦ 0/5)');
+  } else if(G.quest.stage===5 && who.name==='Дух прошлого'){
+    questToast('«Собери то, что осталось от моих вечеров. Искры — вокруг ёлки»', 4200);
+  } else if(G.quest.stage===6 && who.name==='Дух прошлого'){
+    // финал главы: большой монолог уже показан (sp.dialog заменён при сборе)
+    G.quest.stage=7; G.quest.song=1;
+    questToast('ПЕСНЬ ПЕРВАЯ ЗАВЕРШЕНА · «Песнь вторая» ждёт своей ночи', 6500);
+    setObj('Побудьте в городе — продолжение следует');
+    G.marker.position.set(TREE_POS[0],2.4,TREE_POS[1]+0.4);
+    G.marker.userData.baseY=2.4;
+    who.dialog=['Музыка играет — улица жива. Загляни в лавку, если станет холодно. Старик нальёт тебе горячего какао… в следующий раз.'];
   }
 };
 function updateQuest(){
@@ -8133,9 +8192,35 @@ function updateQuest(){
     const dx=s.position.x-pz.x, dz=s.position.z-pz.z;
     if(dx*dx+dz*dz<1.35*1.35){
       s.visible=false; G.quest.sparks++; updSpk();
-      questToast(G.quest.sparks===G.quest.sparksTotal
-        ? 'Все '+G.quest.sparksTotal+' искр Рождества собраны!'
-        : '✦ Искра Рождества '+G.quest.sparks+'/'+G.quest.sparksTotal, 1700);
+      // v69: искра-воспоминание («Песнь первая») — показать текст памяти
+      if(s.userData.line){
+        questToast(s.userData.line, 6800);
+        const q=G.quest;
+        if(q.stage===5){
+          q.song1Got=(q.song1Got||0)+1;
+          if(q.song1Got>=5){
+            q.stage=6;
+            questToast('Воспоминания собраны. Воздух над площадью дрожит…', 5000);
+            const sp=G.walkers.find(w=>w.name==='Дух прошлого');
+            if(sp){
+              sp.dialog=['Ты собрала моё Рождество, девочка с ушками. Пять искр — пять вечеров, которых больше нет.',
+                'В 84-м мы с Куросавой выгрузили первые коробки под аркой виадука. Лавки ещё не было — был термос на двоих и слово «кооператив».',
+                'В 88-м поставили аркаду. «Davina\'s Quest» — имя его: игра про девочку, которая ищет дом. Я смеялся: «дом — это здесь». Теперь смеётся, кажется, он.',
+                'В 96-м он ушёл с одним чемоданом. Я оставил лавку, ёлку и снег на пороге — ждал до Рождества. Сорок Рождеств подряд.',
+                'Музыка в аркаде играет — значит, улица жива. Значит, я всё сделал правильно. Иди, Давина: настоящее не любит ждать.'];
+              G.marker.position.set(sp.obj.position.x,1.7,sp.obj.position.z);
+              G.marker.userData.baseY=1.7; G.marker.visible=true;
+            }
+            setObj('Вернитесь к Духу прошлого (E)');
+          } else {
+            setObj('Соберите воспоминания Духа прошлого (✦ '+q.song1Got+'/5)');
+          }
+        }
+      } else {
+        questToast(G.quest.sparks===G.quest.sparksTotal
+          ? 'Все '+G.quest.sparksTotal+' искр Рождества собраны!'
+          : '✦ Искра Рождества '+G.quest.sparks+'/'+G.quest.sparksTotal, 1700);
+      }
     }
   }
   if(G.marker.visible){
@@ -8168,6 +8253,20 @@ function updateQuest(){
       }
       if(!G.quest.ghost) spawnGhost();
     }
+  } else if(q.stage===3){
+    // v69 «Песнь первая»: у главной ёлки оживает Дух прошлого
+    const dx=TREE_POS[0]-pz.x, dz=TREE_POS[1]-pz.z;
+    if(dx*dx+dz*dz<49){
+      q.stage=4;
+      questToast('Снег вокруг ёлки замирает… Дух прошлого медленно поворачивается к тебе', 5600);
+      setObj('Поговорите с Духом прошлого у ёлки (E)');
+      G.marker.position.set(-43.6,1.7,-125.6);
+      G.marker.userData.baseY=1.7; G.marker.visible=true;
+    }
+  } else if(q.stage===5){
+    setObj('Соберите воспоминания Духа прошлого вокруг ёлки (✦ '+(q.song1Got||0)+'/5)');
+  } else if(q.stage===7){
+    setObj('«Песнь вторая» ждёт своей ночи — побудьте в городе');
   }
 }
 function initQuest(){
