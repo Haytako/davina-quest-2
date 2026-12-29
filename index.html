@@ -4550,19 +4550,125 @@ function dpGetDraco(){
   }
   return _dpDraco;
 }
+// ---------- v73: сетевой загрузчик моделей (каскад источников + прогресс) ----------
+// Симптом, из-за которого сделано: «грузится и никак — модели не прогружаются».
+// Причина: github.io у части провайдеров (особенно в РФ) отдаёт файлы на
+// 30–100 КБ/с — 40 МБ моделей превращаются во много минут, а игра молчала:
+// ни прогресса, ни ошибок. Системное решение в ЕДИНСТВЕННОЙ точке загрузки
+// GLB (dpLoadGLB — и люди, и деревья):
+//   1) origin (github.io, как раньше) — с «окном связности» 3.5 c на старт;
+//   2) если байты не пошли — CDN-зеркало jsDelivr (это тот же репозиторий);
+//   3) если и оно недоступно — origin снова, уже без лимита времени
+//      (медленно, но дойдёт).
+// Пока файлы качаются, на титульном экране виден счётчик «МОДЕЛИ: X / Y» и
+// текущий файл с мегабайтами — тишина вида «повисло» больше невозможна.
+// Сами GLB-файлы НЕ меняются (davina_v4.glb не трогается вообще).
+const DQ_NET={total:0, done:0, cur:'', el:null};
+function dpNetUI(){
+  const box=document.querySelector('#overlay .box');
+  if(!box) return;                       // тестовый стенд без оверлея
+  if(!DQ_NET.el){
+    const d=document.createElement('div');
+    d.style.cssText='margin:14px 0 0;font:13px/1.55 \'Courier New\',monospace;color:#9fb2d8;letter-spacing:.5px;text-align:center;white-space:pre-line';
+    box.insertBefore(d, box.querySelector('.note'));
+    DQ_NET.el=d;
+  }
+  const left=DQ_NET.total-DQ_NET.done;
+  if(left<=0){ DQ_NET.el.textContent='МОДЕЛИ: '+DQ_NET.done+' / '+DQ_NET.total; DQ_NET.el.style.display='none'; DQ_NET.cur=''; return; }
+  DQ_NET.el.style.display='';
+  let t='МОДЕЛИ: '+DQ_NET.done+' / '+DQ_NET.total;
+  if(DQ_NET.cur) t+='\nзагрузка: '+DQ_NET.cur;
+  DQ_NET.el.textContent=t;
+}
+// каскад источников: urls[0] -> urls[1] -> ... ; «окна связности» применяются,
+// только пока есть куда отступать — последний источник качается без лимитов
+// (окно рвёт только МЕДЛЕННЫЙ СТАРТ, скорость самой скачки не ограничена)
+function dpFetchGLB(loader, urls, ok, fail){
+  const url=urls[0];
+  const lastChance=urls.length<=1;
+  const next=()=>dpFetchGLB(loader, urls.slice(1), ok, fail);
+  let moved=false;
+  const gate=(!lastChance)?setTimeout(()=>{ move('старт соединения >3.5 c'); },3500):null;
+  let wd=null, last=Date.now(), t0=Date.now();
+  const ctrl=('AbortController' in window)?new AbortController():null;
+  const move=(why)=>{
+    if(moved) return; moved=true;
+    if(gate) clearTimeout(gate);
+    if(wd) clearInterval(wd);
+    console.warn('dpLoadGLB: источник не отвечает ('+why+') — пробую зеркало:', url.split('/').pop());
+    next();
+  };
+  const parseBuf=(buf)=>{
+    if(gate) clearTimeout(gate);
+    if(wd) clearInterval(wd);          // v73-фикс: гасим таймеры ДО выхода,
+    if(moved) return; moved=true;      // иначе интервал-сирота живёт вечно
+    try{ loader.parse(buf,'',ok, err=>fail(err)); }   // parse может бросить синхронно
+    catch(e){ fail(e); }
+  };
+  fetch(url, {signal: ctrl?ctrl.signal:undefined, cache:'force-cache'})
+  .then(r=>{
+    if(moved){                          // окно связности истекло, пока шли заголовки
+      if(r.body && r.body.cancel) r.body.cancel();
+      return null;
+    }
+    if(!r.ok) throw new Error('HTTP '+r.status);
+    if(gate) clearTimeout(gate);
+    if(!r.body || !r.body.getReader) return r.arrayBuffer().then(parseBuf);
+    const cl=+(r.headers.get('Content-Length')||0);
+    const chunks=[]; let got=0;
+    const rd=r.body.getReader();
+    if(!lastChance) wd=setInterval(()=>{
+      // a) полная тишина: ни одного байта 20 c — источник мёртв
+      if(Date.now()-last>20000){ try{rd.cancel();}catch(_){} move('нет байтов >20 c'); return; }
+      // б) черепаший темп: за первые 8 c меньше 512 КБ — github.io душит канал,
+      //    зеркало (jsDelivr CDN) отдаст тот же файл в разы быстрее
+      if(Date.now()-t0>8000 && got<524288){ try{rd.cancel();}catch(_){} move('медленная отдача <512 КБ/8 c'); }
+    },5000);
+    const step=()=>rd.read().then(v=>{
+      if(v.done){ new Blob(chunks).arrayBuffer().then(parseBuf); return; }
+      chunks.push(v.value);          // v73-фикс: копим САМИ байты, а не только счёт
+      got+=v.value.byteLength; last=Date.now();
+      DQ_NET.cur=url.split('/').pop()+' '+(got/1048576).toFixed(1)+(cl&&got<=cl?'/'+(cl/1048576).toFixed(1):'')+' МБ';
+      dpNetUI();
+      step();
+    });
+    step();
+  })
+  .catch(e=>{
+    if(gate) clearTimeout(gate);
+    if(wd) clearInterval(wd);
+    if(moved) return;               // уже перешли к следующему источнику
+    moved=true;
+    console.warn('dpLoadGLB: источник недоступен ('+((e&&e.message)||e)+'):', url.split('/').pop());
+    next();
+  });
+}
 function dpLoadGLB(name, ok, fail){
   const src = (typeof DQ_ASSETS!=='undefined') && DQ_ASSETS[name];
   if(!src){ if(fail) fail(new Error('DQ_ASSETS: нет ассета "'+name+'"')); return; }
+  DQ_NET.total++; dpNetUI();
   const loader=new THREE.GLTFLoader();
   loader.setDRACOLoader(dpGetDraco());   // v65: нужен для Draco-моделей; остальным не мешает
+  const fin =(g)=>{ DQ_NET.done++; DQ_NET.cur=''; dpNetUI(); ok(g); };
+  const ferr=(e)=>{ DQ_NET.done++; DQ_NET.cur=''; dpNetUI(); console.warn('dpLoadGLB: файл не загружен:',name,e); if(fail) fail(e); };
   if(src.slice(0,5)==='data:'){            // стенд: инлайн без сети
     const bin=atob(src.split('base64,')[1]);
     const buf=new Uint8Array(bin.length);
     for(let i=0;i<bin.length;i++) buf[i]=bin.charCodeAt(i);
-    loader.parse(buf.buffer,'',ok,fail);
-  } else {                                  // игра: обычный файл по HTTP
-    loader.load(src, ok, undefined, fail);
+    loader.parse(buf.buffer,'',fin,ferr);
+    return;
   }
+  if(!('fetch' in window)){                // старый браузер без fetch — как раньше
+    loader.load(src, fin, undefined, ferr);
+    return;
+  }
+  // игра: каскад — origin (github.io) -> jsDelivr (зеркало репозитория) ->
+  // -> origin без лимита времени
+  dpFetchGLB(loader, [
+    src,
+    'https://cdn.jsdelivr.net/gh/Haytako/davina-quest-2@main/'+src,
+    src
+  ], fin, ferr);
 }
 
 // ---------- деревья за городом: модели Quaternius, слитые в одномеши ----------
@@ -5098,8 +5204,8 @@ function loadPersonas(done){
       console.warn('persona fail', key, err);
       const d=document.createElement('div');
       d.style.cssText='position:fixed;inset:0;background:#12090c;color:#e8d7dc;display:flex;align-items:center;justify-content:center;font:16px/1.6 monospace;text-align:center;z-index:9999;white-space:pre-wrap;padding:24px';
-      d.textContent='Не найден файл модели: '+((typeof DQ_ASSETS!=='undefined'&&DQ_ASSETS[key])||key)+
-        '\n\nЗапускайте игру через start.bat / launcher.py (локальный сервер),\nпапка assets/ должна лежать рядом с index.html.';
+      d.textContent='Не удалось загрузить модель: '+((typeof DQ_ASSETS!=='undefined'&&DQ_ASSETS[key])||key)+
+        '\n\nВсе источники недоступны (локальная папка assets/ и CDN-зеркало).\nЛокально: запускайте через start.bat / launcher.py — папка assets/ рядом с index.html.\nНа GitHub Pages: проверьте интернет и обновите страницу (F5).';
       document.body.appendChild(d);
       if(--left===0){ buildDavina(); done&&done(); }
     });
@@ -9666,6 +9772,18 @@ function buildLiveliness(){
   addSteam();
   addStreetProps();
 }
+
+// ---------- v73: видимая диагностика ----------
+// Раньше тихий сбой скрипта выглядел как «повисло, ничего не происходит».
+// Теперь первая ошибка всплывает строкой сверху (клик — скрыть).
+window.addEventListener('error',function(ev){
+  if(window._dpErrBar) return;
+  window._dpErrBar=document.createElement('div');
+  window._dpErrBar.style.cssText='position:fixed;left:0;right:0;top:0;z-index:9998;background:#3a0d12;color:#ffd9d9;font:12px/1.4 monospace;padding:6px 10px;white-space:pre-wrap';
+  window._dpErrBar.textContent='Ошибка: '+(ev.message||'?')+(ev.filename?(' @ '+ev.filename.split('/').pop()+':'+ev.lineno):'');
+  window._dpErrBar.onclick=function(){ if(window._dpErrBar) window._dpErrBar.remove(); };
+  document.body.appendChild(window._dpErrBar);
+});
 
 // ---------- BOOT ----------
 (function boot(){
