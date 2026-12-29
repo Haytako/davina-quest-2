@@ -12,7 +12,7 @@ html,body{background:#0c0f14;overflow:hidden;font-family:'Segoe UI',system-ui,sa
 #banner{position:fixed;top:44px;left:50%;transform:translateX(-50%);z-index:6;color:#fff;text-align:center;opacity:0;transition:opacity 1.2s;pointer-events:none;text-shadow:0 1px 10px rgba(10,20,40,.55)}
 #banner h1{font-size:30px;font-weight:600;letter-spacing:6px}
 #banner p{font-size:13px;letter-spacing:3px;opacity:.85;margin-top:4px}
-#dialog{position:fixed;left:50%;bottom:60px;transform:translateX(-50%);width:min(640px,86vw);background:rgba(12,16,24,.88);border:1px solid rgba(255,255,255,.22);border-radius:10px;padding:14px 18px;z-index:7;display:none;color:#e8ecf2;box-shadow:0 8px 30px rgba(0,0,0,.4)}
+#dialog{position:fixed;left:50%;bottom:60px;transform:translateX(-50%);width:min(640px,86vw);background:rgba(12,16,24,.94);border:1px solid rgba(255,255,255,.25);border-radius:10px;padding:14px 18px;z-index:7;display:none;color:#e8ecf2;box-shadow:0 8px 30px rgba(0,0,0,.5)}
 #dialog .who{font-size:14px;font-weight:600;color:#8fc7ff;letter-spacing:1px}
 #dialog .txt{font-size:15px;line-height:1.5;margin-top:6px}
 #dialog .tip{font-size:11px;opacity:.55;margin-top:8px}
@@ -4948,6 +4948,109 @@ function dpVRoidFit(key, root){
   if(skirtFlag) root.userData.dpSkirt=true;
 }
 
+// ---------- v72: НИЖНИЙ СЛОЙ («шорты»-подкладка) — системный фикс разрывов ----------
+// Жалоба игрока (2026-12-29): «у всех кто в пиджаках и юбках все еще есть
+// разрывы одежды». Диагностика (charprobe_v72, 84 кадра, игровая походка
+// мах 31°/колено 50°): у VRoid-тел НЕТ поверхности между бёдрами — пах
+// открыт. При шаге щель раскрывается и сквозь неё видно фон («чёрная дыра»
+// под юбкой — Мио/Саори), рубашку («белый клин между штанин» — Цуба) или
+// просвет между подолом пальто и штанами (Татсуми). Это один дефект у всех
+// моделей, поэтому лечение СИСТЕМНОЕ, как в больших играх: под одежду
+// каждой модели добавляется тёмная подкладка-«велосипедки» (открытая
+// труба, DoubleSide), жёстко привязанная к кости Hips. Она закрывает пах
+// и верх бёдер изнутри: сквозь любую щель теперь видна ткань подкладки,
+// а не дыра в теле. Радиусы = замер оболочки тела модели по поясам
+// (вершины Body_00_SKIN) + запас на мах ноги. Файлы GLB не меняются —
+// геометрия строится в памяти при загрузке (как dpVRoidFit).
+function dpVRoidUnderlayer(key, root){
+  if(root.userData.dpSealed) return;
+  root.userData.dpSealed=true;
+  let hips=null;
+  root.traverse(o=>{ if(!hips && o.isBone && o.name==='J_Bip_C_Hips') hips=o; });
+  if(!hips) return;
+  root.updateMatrixWorld(true);
+  // высота таза в ЕДИНИЦАХ ГЕОМЕТРИИ (мир содержит масштаб root)
+  const hs=(root.scale&&root.scale.y)?root.scale.y:1;
+  const hipW=new THREE.Vector3(); hips.getWorldPosition(hipW);
+  const hipY=(hipW.y/(hs||1))||0.64;
+  // замер оболочки тела по поясам (только кожа, не одежда)
+  let bodyMW=null;
+  const bandEnv=(y0,y1)=>{
+    let ax=0, az=0, cnt=0;
+    root.traverse(o=>{
+      if(!o.isMesh || !o.geometry || !o.geometry.attributes.position) return;
+      const ms=Array.isArray(o.material)?o.material:[o.material];
+      const nm=(ms.map(m=>(m&&m.name)||'').join(',')+' '+(o.name||''));
+      if(nm.indexOf('Body_00_SKIN')<0) return;      // только тело, без CLOTH
+      if(!bodyMW) bodyMW=o.matrixWorld.clone();     // матрица меша тела (VRM: identity)
+      const p=o.geometry.attributes.position;
+      for(let i=0;i<p.count;i++){
+        const y=p.getY(i);
+        if(y<y0 || y>=y1) continue;
+        const ax2=Math.abs(p.getX(i)), az2=Math.abs(p.getZ(i));
+        if(ax2>ax) ax=ax2;
+        if(az2>az) az=az2;
+        cnt++;
+      }
+    });
+    return cnt? {x:ax, z:az} : null;
+  };
+  const env=bandEnv(hipY-0.02, hipY+0.16);
+  if(!env){ console.log('dpUnderlayer:', key, 'нет Body_00_SKIN — пропуск'); return; }
+  // пояса трубы (в единицах геометрии): талия -> таз -> седалище -> верх бёдер
+  const band=(y0,y1,dx,dz)=>{
+    const e=bandEnv(y0,y1) || env;
+    return [y0, e.x+dx, e.z+dz];
+  };
+  const RINGS=[
+    band(hipY+0.15, hipY+0.16, 0.012, 0.012),   // талия (под рубашкой)
+    band(hipY+0.08, hipY+0.09, 0.014, 0.014),   // гребень таза
+    band(hipY+0.01, hipY+0.02, 0.016, 0.016),   // самые бёдра
+    band(hipY-0.05, hipY-0.04, 0.020, 0.024),   // верх штанин (запас на мах)
+    band(hipY-0.08, hipY-0.07, 0.022, 0.026),
+    null                                         // подол — из предыдущего пояса
+  ];
+  RINGS[5]=[hipY-0.115, RINGS[4][1]*0.94, RINGS[4][2]*0.94];
+  // труба: 24 сегмента, открытая снизу (интерьер виден как тёмная ткань)
+  const SEG=24, Vs=[], Ns=[], Is=[];
+  for(const [y, rx, rz] of RINGS){
+    for(let s=0;s<=SEG;s++){
+      const a=Math.PI*2*s/SEG, ca=Math.cos(a), sa=Math.sin(a);
+      Vs.push(ca*rx, y, sa*rz);
+      const il=Math.hypot(ca/rx, sa/rz)||1;
+      Ns.push(ca/il/rx, 0, sa/il/rz);
+    }
+  }
+  for(let r=0;r<RINGS.length-1;r++){
+    for(let s=0;s<SEG;s++){
+      const a0=r*(SEG+1)+s, a1=a0+1, b0=(r+1)*(SEG+1)+s, b1=b0+1;
+      Is.push(a0, b0, a1, a1, b0, b1);
+    }
+  }
+  const geo=new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(Vs, 3));
+  geo.setAttribute('normal', new THREE.Float32BufferAttribute(Ns, 3));
+  geo.setIndex(Is);
+  // модельное пространство (меш тела) -> локальное пространство кости Hips
+  const hipsInv=new THREE.Matrix4().copy(hips.matrixWorld).invert();
+  const inv=bodyMW ? new THREE.Matrix4().multiplyMatrices(hipsInv, bodyMW) : hipsInv;
+  const posA=geo.attributes.position;
+  const v=new THREE.Vector3();
+  for(let i=0;i<posA.count;i++){
+    v.set(posA.getX(i), posA.getY(i), posA.getZ(i)).applyMatrix4(inv);
+    posA.setXYZ(i, v.x, v.y, v.z);
+  }
+  geo.computeVertexNormals();
+  const mat=new THREE.MeshLambertMaterial({ color:0x23232b, side:THREE.DoubleSide });
+  const mesh=new THREE.Mesh(geo, mat);
+  mesh.name='Underlayer_Seal';
+  mesh.frustumCulled=false;
+  mesh.castShadow=false;
+  mesh.receiveShadow=false;
+  hips.add(mesh);
+  console.log('dpUnderlayer:', key, 'шорты-подкладка добавлена, таз', hipY.toFixed(2));
+}
+
 function loadPersonas(done){
   // v45: фабрика персонажей — процедурные м/ж модели на скелете Давины
   // (та же rest-поза и имена костей -> proc-анимация/тинты/аттачменты работают)
@@ -4977,6 +5080,9 @@ function loadPersonas(done){
       // бедре у спортивных штанов при шаге. Маркер отключает хирургию.
       const isVRoid=!root.userData.dpFactory;
       if(isVRoid){ root.userData.dpVRoid=true; dpVRoidFit(key, root); }
+      // v72: подкладка-«шорты» ВНУТРИ одежды (системный фикс разрывов в паху).
+      // До установки масштаба root: замер идёт в единицах геометрии.
+      dpVRoidUnderlayer(key, root);
       const box=new THREE.Box3().setFromObject(root);
       const h=Math.max(0.001, box.max.y-box.min.y);
       root.scale.setScalar(1.72/h);
@@ -5444,12 +5550,17 @@ window.DQ_SFX=DQ_SFX;
 // сценарию, реплики — кинематографичные субтитры. Мир при этом живой: снег
 // идёт, город светится, поезд гудит. Панельный стиль «визуальной новеллы»
 // сознательно не используем — он убил бы объём мира; режиссура — камерой,
-// актёрами, светом и звуком. Игрок заморожен на время сцены; E/Esc — пропуск
-// бита, повторное нажатие — пропуск сцены.
+// актёрами, светом и звуком. Игрок заморожен на время сцены.
+// v72: диалог в темпе игрока — реплика печатается на экране и ждёт E;
+// первое E досказывает строку целиком, второе переключает бит. Вход/выход
+// сцены — чёрная шторка, в ожидании камера «дышит».
 const DQ_SCN=(function(){
   let active=false, beats=null, bi=0, t=0, bt=0, onEnd=null, frozen=null,
       bars=null, wrap=null, subWho=null, sub=null, flash=null, keyHandler=null,
-      fxBurst=[], fadeCache=null;
+      fxBurst=[], fadeCache=null,
+      // v72: кино-режим диалогов
+      waitEl=null, fadeEl=null, fullLine='', typed=0, typing=false,
+      waitKey=false, swayT=0, photo=null;
   function ensureDom(){
     if(bars) return;
     const mk=(st)=>{ const d=document.createElement('div');
@@ -5469,6 +5580,58 @@ const DQ_SCN=(function(){
     wrap.appendChild(subWho); wrap.appendChild(sub);
     flash=mk('position:fixed;left:0;top:0;width:100%;height:100%;background:#fff8e0;'+
              'z-index:39;pointer-events:none;opacity:0;transition:opacity .8s ease');
+    // v72: подсказка «E — далее» под субтитрами (режим ожидания реплики)
+    waitEl=mk('position:fixed;left:0;right:0;bottom:3.1%;display:none;text-align:center;'+
+              'z-index:41;pointer-events:none;font-family:Georgia,serif;'+
+              'color:#d8bd85;font-size:13px;letter-spacing:.14em;'+
+              'text-shadow:0 1px 4px #000');
+    waitEl.id='scnwait';
+    waitEl.textContent='E — далее ▸';
+    // v72: кинематографичный вход/выход сцены — чёрная шторка
+    fadeEl=mk('position:fixed;left:0;top:0;width:100%;height:100%;background:#000;'+
+              'z-index:38;pointer-events:none;opacity:0;transition:none');
+    fadeEl.id='scnfade';
+    // v72: фото-вставка воспоминаний (Ken Burns: медленный наезд + пан).
+    // Под леттербоксом (40) и субтитрами (41), над чёрной шторкой (38).
+    photo=mk('position:fixed;left:0;top:0;width:100%;height:100%;z-index:37;'+
+             'pointer-events:none;opacity:0;background-size:cover;'+
+             'background-position:center;transition:opacity .5s ease');
+    photo.id='scnphoto';
+  }
+  // v72: показать/убрать фото-вставку текущего бита. Рисуем ТОЛЬКО после
+  // фактической загрузки JPEG (иначе первый кадр — чёрный прямоугольник)
+  const photoCache=new Map();   // src -> {img, ok}
+  function setPhoto(b){
+    if(!photo) return;
+    if(b && b.photo){
+      const src=b.photo.src;
+      const paint=()=>{
+        if(!active||!beats) return;
+        const cur=beats[bi];
+        if(!cur||!cur.photo||cur.photo.src!==src) return;   // бит уже сменился
+        const zm=cur.photo.zoom||1.08, pn=cur.photo.pan||[0,0];
+        photo.style.backgroundImage='url("'+src+'")';
+        photo.style.transition='none';
+        photo.style.transform='scale(1) translate(0%,0%)';
+        photo.style.opacity='1';
+        requestAnimationFrame(()=>{
+          photo.style.transition='opacity .5s ease, transform '+((cur.dur||4)+0.6)+'s linear';
+          photo.style.transform='scale('+zm+') translate('+pn[0]+'%,'+pn[1]+'%)';
+        });
+      };
+      let e=photoCache.get(src);
+      if(!e){
+        e={img:new Image(), ok:false};
+        photoCache.set(src, e);
+        e.img.onload=()=>{ e.ok=true; paint(); };
+        e.img.src=src;
+      } else if(e.ok) paint();
+      else e.img.onload=()=>{ e.ok=true; paint(); };
+      if(!e.ok) photo.style.opacity='0';
+    } else if(photo.style.opacity!=='0'){
+      photo.style.transition='opacity .5s ease';
+      photo.style.opacity='0';
+    }
   }
   function findActor(n){ return G.walkers.find(w=>w.name===n); }
   function setFade(a, v){
@@ -5538,6 +5701,7 @@ const DQ_SCN=(function(){
     if(b.fx==='shimmer' && window.DQ_SFX){ DQ_SFX.chime(5); doFlash(); }
     if(b.fx==='blip' && window.DQ_SFX) DQ_SFX.page();
     if(b.fx==='burst'){ burst(b.at); if(window.DQ_SFX) DQ_SFX.chime(4); }
+    setPhoto(b);                           // v72: фото-вставка (или скрытие прошлой)
     if(b.actors) for(const n in b.actors){
       const a=findActor(n); if(!a) continue;
       const st=b.actors[n];
@@ -5549,8 +5713,24 @@ const DQ_SCN=(function(){
       a.obj.userData._scn={ x0:a.obj.position.x, z0:a.obj.position.z,
         x1:st.to?st.to[0]:a.obj.position.x, z1:st.to?st.to[1]:a.obj.position.z,
         look:st.look, fade0:(st.fade!==undefined?st.fade:a.obj.userData._scnFade),
-        fade1:(st.fadeTo!==undefined?st.fadeTo:undefined) };
+        fade1:(st.fadeTo!==undefined?st.fadeTo:undefined),
+        walk:!!st.walkTo };
       if(st.fade!==undefined) a.obj.userData._scnFade=st.fade;
+      // v72: актёрская игра — ходьба с походкой, поза, взгляд (см. DQ_ACT)
+      if(st.walkTo) a.obj.userData._scnWalk={ speed:st.speed||1.2,
+        tx:st.walkTo[0], tz:st.walkTo[1], moving:false };
+      else delete a.obj.userData._scnWalk;
+      if(st.pose) a.obj.userData._scnPose={ name:st.pose };
+      else delete a.obj.userData._scnPose;
+      if(st.look) a.obj.userData._scnLook=st.look;
+      else delete a.obj.userData._scnLook;
+    }
+    // v72: актёры ПРОШЛЫХ битов без задачи в текущем — снять walk/позу/взгляд
+    for(const w of G.walkers){
+      const ud=w.obj.userData;
+      if(!ud._scn || !b.actors || !b.actors[w.name]){
+        delete ud._scnWalk; delete ud._scnPose; delete ud._scnLook;
+      }
     }
     // v71: бит может закончиться «в ноль» — пометить его для applyBeatHide
     b._hideAfter=false;
@@ -5578,28 +5758,66 @@ const DQ_SCN=(function(){
       subWho.style.display=b.line.who?'block':'none';
       subWho.textContent=b.line.who||'';
       subWho.style.color=whoColor(b.line.who);   // v71: цвет по говорящему
-      sub.textContent=b.line.text||'';
+      // v72: печатание текста — реплика набирается на глазах (кино-режим);
+      // переключение бита — только по E (см. update/skip)
+      fullLine=b.line.text||'';
+      typed=0; typing=true;
+      sub.textContent='';
       if(window.DQ_SFX) DQ_SFX.page();
-    } else { sub.textContent=''; subWho.style.display='none'; }
+    } else { sub.textContent=''; subWho.style.display='none'; typing=false; fullLine=''; }
     b._played=true;
   }
   function endScene(){
     if(beats && beats.length) applyBeatHide(beats[beats.length-1]);  // v71: растворение в финальном бите
     active=false; beats=null;
     if(wrap) wrap.style.display='none';
+    if(waitEl) waitEl.style.display='none';
     if(bars) bars.forEach(b=>b.style.height='0');
+    // v72: кинематографичный уход — короткая чёрная шторка (не блокирует игру)
+    if(fadeEl){
+      fadeEl.style.transition='opacity .45s ease';
+      fadeEl.style.opacity='1';
+      setTimeout(()=>{ fadeEl.style.transition='none'; fadeEl.style.opacity='0'; }, 470);
+    }
     document.querySelectorAll('#questhud,#hint,#qtoast,#banner').forEach(el=>{
       if(el.dataset._op){ el.style.opacity=el.dataset._op; delete el.dataset._op; } });
     if(keyHandler){ document.removeEventListener('keydown', keyHandler); keyHandler=null; }
     restoreFades();
-    for(const w of G.walkers) if(w.obj.userData) delete w.obj.userData._scn;
+    for(const w of G.walkers) if(w.obj.userData){
+      delete w.obj.userData._scn;
+      delete w.obj.userData._scnWalk;
+      delete w.obj.userData._scnPose;   // поза плавно гасится в DQ_ACT.apply
+      delete w.obj.userData._scnLook;
+    }
+    if(photo) setPhoto(null);
     const cb=onEnd; onEnd=null;
     if(cb) cb();
   }
+  // v72: шаг сцены вперёд. Вызывается и клавишей E, и программно (чекер):
+  // реплика не доскажена — сначала ДОГОВОРИТЬ (t=bt, полный текст), второй
+  // вызов уже переключает бит. Диалог идёт в темпе игрока.
+  // v72: актёр с walkTo мгновенно встаёт в цель (пропуск бита = конец прохода)
+  function snapWalk(b){
+    if(!b || !b.actors) return;
+    for(const n in b.actors){
+      const a=findActor(n); const sw=a&&a.obj.userData._scnWalk;
+      if(sw){ a.obj.position.x=sw.tx; a.obj.position.z=sw.tz; sw.moving=false; }
+    }
+  }
   function skip(){
     if(!active) return;
-    if(bi<beats.length-1){ bi++; startBeat(); }
-    else endScene();
+    const b=beats&&beats[bi]; if(!b){ endScene(); return; }
+    snapWalk(b);
+    if(t<bt){
+      t=bt; typed=Infinity; typing=false;
+      if(b.line&&sub) sub.textContent=b.line.text||'';
+      if(b.line&&!waitKey){ waitKey=true; if(waitEl) waitEl.style.display='block'; }
+      return;
+    }
+    if(bi<beats.length-1){
+      bi++; waitKey=false; if(waitEl) waitEl.style.display='none';
+      startBeat();
+    } else endScene();
   }
   function play(scene){
     if(!scene || !scene.beats || !scene.beats.length){
@@ -5617,14 +5835,25 @@ const DQ_SCN=(function(){
       el.style.opacity='0.12'; });
     // v71: сброс кэша камер битов — координаты обратных кадров и точки въезда
     // не должны оставаться от предыдущего показа той же сцены
-    for(const bb of scene.beats){ delete bb._c0; delete bb._l0; delete bb._revCam; delete bb._revLook; bb._played=false; }
+    for(const bb of scene.beats){
+      delete bb._c0; delete bb._l0; delete bb._revCam; delete bb._revLook; bb._played=false;
+      if(bb.photo){ const im=new Image(); im.src=bb.photo.src; }   // v72: предзагрузка фото
+    }
     frozen={x:G.player.pos.x, z:G.player.pos.z, yaw:G.yaw};
     beats=scene.beats; onEnd=scene.onEnd||null; bi=0;
     bars.forEach(b=>b.style.height='9%');
     wrap.style.display='block';
-    keyHandler=(e)=>{ if(e.code==='KeyE'||e.code==='Escape'){
-      if(e.code==='KeyE'&&active&&bi<beats.length-1&&t<0.9) return; // защита от дабл-нажатия
-      skip(); } };
+    // v72: ждущий режим и подсказка сбрасываются на каждый показ сцены
+    waitKey=false; swayT=0; if(waitEl) waitEl.style.display='none';
+    // v72: вход в сцену — из черноты (кино-шторка)
+    if(fadeEl){
+      fadeEl.style.transition='none'; fadeEl.style.opacity='1';
+      requestAnimationFrame(()=>{ fadeEl.style.transition='opacity .85s ease';
+        fadeEl.style.opacity='0'; });
+    }
+    keyHandler=(e)=>{ if(e.code!=='KeyE'&&e.code!=='Escape') return;
+      if(e.code==='KeyE'&&t<0.9) return;              // защита от дабл-нажатия
+      skip(); };
     document.addEventListener('keydown', keyHandler);
     active=true;
     startBeat();
@@ -5643,6 +5872,45 @@ const DQ_SCN=(function(){
       const o=b.orbit, a=o.a0+(o.a1-o.a0)*k;
       G.camera.position.set(o.c[0]+Math.sin(a)*o.r, o.y||1.7, o.c[1]+Math.cos(a)*o.r);
       G.camera.lookAt(o.c[0], o.ly||1.0, o.c[1]);
+    } else if(b.follow && findActor(b.follow.name)){
+      // v72: слежение за актёром (камера в его системе координат, clamp стены)
+      const fa=findActor(b.follow.name), p=fa.obj.position, ry=fa.obj.rotation.y;
+      const fx=Math.sin(ry), fz=Math.cos(ry), rx=Math.cos(ry), rz=-Math.sin(ry);
+      const dist=b.follow.dist||2.6, hh=b.follow.h||1.6, side=b.follow.side||0.5;
+      const camTo=resolveXZ(p.x-fx*dist+rx*side, p.z-fz*dist+rz*side, p.y+hh, 0.35);
+      const lookTo=new THREE.Vector3(p.x, p.y+1.42, p.z);
+      if(!b._c0){ b._c0=G.camera.position.clone();
+        const dir=new THREE.Vector3(); G.camera.getWorldDirection(dir);
+        b._l0=G.camera.position.clone().addScaledVector(dir, 4); }
+      const s=Math.min(1, t/0.7), e=s*s*(3-2*s);
+      camEase(G.camera.position, b._c0, new THREE.Vector3(camTo[0], p.y+hh, camTo[1]), e);
+      const lk=new THREE.Vector3(
+        b._l0.x+(lookTo.x-b._l0.x)*e,
+        b._l0.y+(lookTo.y-b._l0.y)*e,
+        b._l0.z+(lookTo.z-b._l0.z)*e);
+      G.camera.lookAt(lk);
+    } else if(b.cam2){
+      // v72: проезд cam→cam2 / look→look2 за весь бит (кинематографичный долли)
+      const s=Math.min(1, t/Math.max(bt,0.01)), e=s*s*(3-2*s);
+      const camTo=new THREE.Vector3(
+        b.cam[0]+(b.cam2[0]-b.cam[0])*e,
+        b.cam[1]+(b.cam2[1]-b.cam[1])*e,
+        b.cam[2]+(b.cam2[2]-b.cam[2])*e);
+      const lf=b.look||b.cam, lt=b.look2||b.look||b.cam2;
+      const lookTo=new THREE.Vector3(
+        lf[0]+(lt[0]-lf[0])*e,
+        lf[1]+(lt[1]-lf[1])*e,
+        lf[2]+(lt[2]-lf[2])*e);
+      if(!b._c0){ b._c0=G.camera.position.clone();
+        const dir=new THREE.Vector3(); G.camera.getWorldDirection(dir);
+        b._l0=G.camera.position.clone().addScaledVector(dir, 4); }
+      const s0=Math.min(1, t/0.7), e0=s0*s0*(3-2*s0);
+      const lkl=new THREE.Vector3(
+        b._l0.x+(lookTo.x-b._l0.x)*e0,
+        b._l0.y+(lookTo.y-b._l0.y)*e0,
+        b._l0.z+(lookTo.z-b._l0.z)*e0);
+      camEase(G.camera.position, b._c0, camTo, e0);
+      G.camera.lookAt(lkl);
     } else if(b.cam || b._revCam){
       // v71: цель камеры — либо битовые cam/look, либо расчётный обратный кадр rev
       const camTo=b._revCam
@@ -5662,24 +5930,173 @@ const DQ_SCN=(function(){
         b._l0.z+(lookTo.z-b._l0.z)*e);
       G.camera.lookAt(lk);
     }
-    // актёры: скольжение к точке, поворот, растаивание
+    // актёры: скольжение к точке / ХОДЬБА с походкой (v72), поворот, растаивание
     if(b.actors) for(const n in b.actors){
       const a=findActor(n); const st=a&&a.obj.userData._scn; if(!a||!st) continue;
-      const mv=Math.min(1, t/Math.max(0.7, bt*0.8));
-      a.obj.position.set(st.x0+(st.x1-st.x0)*mv, a.obj.position.y, st.z0+(st.z1-st.z0)*mv);
-      if(st.look) a.obj.rotation.y=Math.atan2(st.look[0]-st.x1, st.look[1]-st.z1);
+      if(st.walk){
+        // v72: ходьба к метке — движет режиссёр, походку даёт proc.update
+        // (moving-флаг читает w.update). Тело плавно доворачивается по курсу.
+        const sw=a.obj.userData._scnWalk;
+        if(sw){
+          const dx=sw.tx-a.obj.position.x, dz=sw.tz-a.obj.position.z;
+          const d=Math.hypot(dx,dz);
+          if(d>0.25){
+            const step=Math.min(d, sw.speed*dt);
+            a.obj.position.x+=dx/d*step;
+            a.obj.position.z+=dz/d*step;
+            const ty=Math.atan2(dx,dz);
+            let dy=ty-a.obj.rotation.y; dy=Math.atan2(Math.sin(dy),Math.cos(dy));
+            a.obj.rotation.y+=dy*Math.min(1,dt*6);
+            sw.moving=true;
+          } else sw.moving=false;
+        }
+      } else {
+        const mv=Math.min(1, t/Math.max(0.7, bt*0.8));
+        a.obj.position.set(st.x0+(st.x1-st.x0)*mv, a.obj.position.y, st.z0+(st.z1-st.z0)*mv);
+      }
+      if(st.look){
+        // v72: доворот корпуса плавный (dt·6, как зеваки v48) — голова дожимает
+        // остаток в DQ_ACT (взгляд)
+        const ty=Math.atan2(st.look[0]-a.obj.position.x, st.look[1]-a.obj.position.z);
+        let dy=ty-a.obj.rotation.y; dy=Math.atan2(Math.sin(dy),Math.cos(dy));
+        a.obj.rotation.y+=dy*Math.min(1,dt*6);
+      }
       if(st.fade1!==undefined){
         const f0=(st.fade0!==undefined?st.fade0:1);
         setFade(a, f0+(st.fade1-f0)*k);
       }
     }
+    // v72: печатание реплики (кино-режим)
+    if(typing && fullLine){
+      typed+=dt*36;
+      const nn=Math.min(fullLine.length, Math.floor(typed));
+      sub.textContent=fullLine.slice(0, nn);
+      if(nn>=fullLine.length) typing=false;
+    }
     t+=dt;
-    if(t>=bt){ bi++; startBeat(); }
+    // v72: бит с репликой НЕ переключается по таймеру — ждёт E (диалог в темпе
+    // игрока). Безрепличные биты (камера/эффекты) идут по таймеру, как раньше.
+    // wait:'arrive' — держим кадр, пока ходячие актёры не дошли (таймаут = dur).
+    if(t>=bt){
+      let busy=false;
+      if(b.wait==='arrive' && b.actors){
+        for(const n in b.actors){
+          const a=findActor(n); const sw=a&&a.obj.userData._scnWalk;
+          if(sw&&sw.moving){ busy=true; break; }
+        }
+      }
+      if(busy){ /* ждём прибытия */ }
+      else if(b.line && !b.auto){
+        if(!waitKey){ waitKey=true; if(waitEl) waitEl.style.display='block'; }
+      } else {
+        bi++; startBeat();
+      }
+    }
+    // v72: «живая камера» — микродрожь от руки оператора (сумма двух синусов);
+    // в orbit не применяется (облёт чистый), в ожидании реплики — дыхание
+    if(!b.orbit){
+      const hh=(b.handheld!==undefined)?b.handheld:0.012;
+      if(hh){
+        const shx=Math.sin(t*Math.PI*2*0.7)*0.6+Math.sin(t*Math.PI*2*1.3)*0.4;
+        const shy=Math.sin(t*Math.PI*2*1.1+1.3)*0.5;
+        G.camera.position.x+=hh*shx;
+        G.camera.position.y+=hh*shy*0.6;
+        G.camera.rotation.z+=hh*Math.sin(t*Math.PI*2*0.9)*0.35;
+      }
+    }
+    if(waitKey){
+      swayT+=dt;
+      G.camera.rotateZ(Math.sin(swayT*1.7)*0.0045);
+    }
   }
   return { play, update, skip, isActive:()=>active,
            beatInfo:()=>({bi, n:beats?beats.length:0, t:+t.toFixed(2)}) };
 })();
 window.DQ_SCN=DQ_SCN;
+
+// ---------- v72: DQ_ACT — актёрская игра (позы + взгляд) ----------
+// Слой ПОВЕРХ proc.update (proc каждый кадр пишет rest⊗дельты походки; поза
+// добавляет свои дельты по ТЕМ ЖЕ калиброванным осям C — урок v66/v67:
+// мировые оси и покадровые пробы выворачивают кисти). Вызывается из w.update
+// ПОСЛЕ proc.update. Позы безразличны к юбкам: ног не касаются (dpSkirt).
+// Призрак держит трость в ЛЕВОЙ кисти — ему разрешены правая рука/голова/корпус.
+const DQ_ACT=(function(){
+  const POSES={
+    bow:   { blend:.4, bones:[['J_Bip_C_Spine','lean',10],['J_Bip_C_Chest','lean',8],
+             ['J_Bip_C_UpperChest','lean',7],['J_Bip_C_Head','lean',-6]] },
+    wave:  { blend:.35, osc:[['J_Bip_R_LowerArm','elbowR',8,2.4]],
+             bones:[['J_Bip_R_UpperArm','armAbdR',55],['J_Bip_R_UpperArm','armHangR',-40],
+                    ['J_Bip_R_LowerArm','elbowR',60]] },
+    point: { blend:.35, bones:[['J_Bip_R_UpperArm','armSwingR',55],['J_Bip_R_LowerArm','elbowR',-8]] },
+    nod:   { blend:.3, osc:[['J_Bip_C_Head','lean',8,1.6]] },
+    headShake:{ blend:.3, osc:[['J_Bip_C_Head','yaw',10,1.8]] },
+    laugh: { blend:.3, osc:[['J_Bip_C_Spine','yaw',2,3]],
+             bones:[['J_Bip_C_Spine','lean',-8],['J_Bip_C_UpperChest','lean',-6],
+                    ['J_Bip_C_Head','lean',-10]] },
+    reachUp:{ blend:.45, bones:[['J_Bip_R_UpperArm','armHangR',-150],['J_Bip_R_LowerArm','elbowR',15]] },
+    carry: { blend:.4, bones:[['J_Bip_L_UpperArm','armSwingL',42],['J_Bip_R_UpperArm','armSwingR',42],
+             ['J_Bip_L_LowerArm','elbowL',80],['J_Bip_R_LowerArm','elbowR',80]] },
+  };
+  function apply(w, dt){
+    const ud=w.obj.userData, proc=w.proc;
+    if(!proc||!proc.bones||!proc.rest) return;
+    // --- поза: бленд веса + статичные дельты + осцилляторы ---
+    // Смена позы и снятие — кросс-фейд: вес сохраняется, гасится к цели;
+    // пока вес >0.01, применяются дельты ПОСЛЕДНЕЙ активной позы
+    const want=(ud._scnPose&&ud._scnPose.name)||null;
+    let P=ud._poseSt;
+    if(!P) P=ud._poseSt={name:null, last:null, w:0, t:0};
+    if(want && P.name!==want){ P.name=want; P.last=want; P.t=0; }
+    if(!want) P.name=null;
+    const useDef=(want&&POSES[want])||(P.w>0.01&&P.last?POSES[P.last]:null);
+    P.w+=((want?1:0)-P.w)*Math.min(1, dt/((want&&POSES[want])?POSES[want].blend:0.3));
+    if(Math.abs(P.w)<0.01 && !want){
+      // ничего не задано и вес погашен — ранний выход (дешёвый idle)
+      const g0=ud._gazeSt;
+      if(!g0 || Math.abs(g0.y)<0.002) return;
+    }
+    if(useDef && P.w>0.01){
+      P.t+=dt;
+      for(const [bone, axk, deg] of (useDef.bones||[])){
+        const node=proc.bones[bone]; if(!node) continue;
+        const kk=proc.C[axk];
+        const ang=deg*DP_D*P.w;
+        if(kk) node.quaternion.multiply(new THREE.Quaternion().setFromAxisAngle(DP_AX[kk.ax], kk.s*ang));
+        else if(DP_AX[axk]) node.quaternion.multiply(new THREE.Quaternion().setFromAxisAngle(DP_AX[axk], ang));
+      }
+      if(useDef.osc) for(const [bone, axk, amp, hz] of useDef.osc){
+        const node=proc.bones[bone]; if(!node) continue;
+        const kk=proc.C[axk];
+        const ang=amp*Math.sin(P.t*Math.PI*2*hz)*P.w*DP_D;
+        if(kk) node.quaternion.multiply(new THREE.Quaternion().setFromAxisAngle(DP_AX[kk.ax], kk.s*ang));
+        else if(DP_AX[axk]) node.quaternion.multiply(new THREE.Quaternion().setFromAxisAngle(DP_AX[axk], ang));
+      }
+    }
+    // --- взгляд: доворот Neck (30%) + Head (70%) к цели, кламп ±50°, сглаж ---
+    const lk=ud._scnLook;
+    let gx=ud._gazeSt; if(!gx) gx=ud._gazeSt={y:0};
+    let ty2=null;
+    if(lk){
+      let tx, tz;
+      if(typeof lk==='string'){ const a2=G.walkers.find(x=>x.name===lk);
+        if(a2){ tx=a2.obj.position.x; tz=a2.obj.position.z; } }
+      else { tx=lk[0]; tz=lk[1]; }
+      if(tx!==undefined){
+        const des=Math.atan2(tx-w.obj.position.x, tz-w.obj.position.z);
+        let dy=des-w.obj.rotation.y; dy=Math.atan2(Math.sin(dy),Math.cos(dy));
+        ty2=Math.max(-50*DP_D, Math.min(50*DP_D, dy));
+      }
+    }
+    gx.y+=((ty2===null?0:ty2)-gx.y)*Math.min(1, dt*4);
+    if(Math.abs(gx.y)>0.002){
+      const neck=proc.bones['J_Bip_C_Neck'], head=proc.bones['J_Bip_C_Head'];
+      if(neck) neck.quaternion.multiply(new THREE.Quaternion().setFromAxisAngle(DP_AX.y, gx.y*0.3));
+      if(head) head.quaternion.multiply(new THREE.Quaternion().setFromAxisAngle(DP_AX.y, gx.y*0.7));
+    }
+  }
+  return {apply, POSES};
+})();
+window.DQ_ACT=DQ_ACT;
 
 // ---------- v70/v71: СЦЕНАРИИ СЦЕН (данные — координаты мира) ----------
 // «Песнь первая»: встреча у главной ёлки перед станцией и финал главы.
@@ -5691,22 +6108,31 @@ const SCN_SONG1_START={
   beats:[
     {dur:4.4, fx:'bell',
      orbit:{c:[-6,-158], r:10.5, a0:3.0, a1:3.8, y:2.6, ly:2.2},
-     actors:{'Дух прошлого':{fade:0.0, fadeTo:1.0}},
+     actors:{'Дух прошлого':{fade:0.0, fadeTo:1.0, look:'Кайто'}},
      line:{who:'Дух прошлого', text:'Ты пришла, девочка с ушками. Снег помнит всё, что здесь случалось.'}},
     {dur:3.8, rev:'Дух прошлого',
+     actors:{'Дух прошлого':{look:'Кайто'}},
      line:{who:'Давина', text:'Вы только что… вышли из снега. У нас в Эльтании так умеют только воспоминания и коты.'}},
-    {dur:4.2, cam:[-6.4,1.55,-155.2], look:[-10.2,1.15,-155.6],
+    {dur:4.6, wait:'arrive',
+     cam:[-6.4,1.55,-155.2], look:[-10.2,1.15,-155.6], fx:'photo',
+     photo:{src:'assets/memories/mem_1988_tree.jpg', zoom:1.10, pan:[-1.2,0.8]},
+     actors:{'Дух прошлого':{walkTo:[-8.6,-155.9], speed:0.9, look:'Кайто'}},
      line:{who:'Дух прошлого', text:'Я — Рождество прошлого. Лавка, аркада, ёлка — всё это было другим и всё было тем же.'}},
     {dur:3.8, rev:'Дух прошлого',
+     actors:{'Дух прошлого':{look:'Кайто', pose:'headShake'}},
      line:{who:'Давина', text:'Рождество прошлого… Значит, вы — один из трёх. Призрак говорил: после него придут три духа, и их нельзя отменить.'}},
     {dur:4.0, cam:[-6.6,1.4,-154.9], look:[-10.2,1.2,-155.6],
+     actors:{'Дух прошлого':{look:'Кайто'}},
      line:{who:'Дух прошлого', text:'Старый шут даже отсюда раздаёт мои визитки. Да: их нельзя отменить. Но их можно прожить — в этом всё отличие.'}},
     {dur:3.4, rev:'Дух прошлого',
+     actors:{'Дух прошлого':{look:'Кайто'}},
      line:{who:'Давина', text:'Тогда показывайте, дух-сан. Я пришла посмотреть на город — и умею смотреть внимательно.'}},
     {dur:4.6, fx:'burst', at:[-6,3.5,-158],
      cam:[-1.2,2.7,-151.6], look:[-7.8,1.3,-156.2],
+     actors:{'Дух прошлого':{look:'Кайто', pose:'reachUp'}},
      line:{who:'Дух прошлого', text:'Мои вечера рассыпались искрами вокруг ёлки. Собери их — и я расскажу тебе, каким был этот город.'}},
     {dur:3.2, rev:'Дух прошлого',
+     actors:{'Дух прошлого':{look:'Кайто'}},
      line:{who:'Давина', text:'Искры, значит. Соберу все до одной — и вернусь сдать экзамен.'}}
   ],
   onEnd(){
@@ -5721,25 +6147,45 @@ const SCN_SONG1_FINAL={
   beats:[
     {dur:3.8, fx:'burst', at:[-6,3.4,-158],
      cam:[-10.0,1.5,-153.6], look:[-10.2,1.15,-155.6],
+     actors:{'Дух прошлого':{look:'Кайто'}},
      line:{who:'Дух прошлого', text:'Все пять… Ты собрала моё Рождество, Давина.'}},
     {dur:3.4, rev:'Дух прошлого',
+     actors:{'Дух прошлого':{look:'Кайто'}},
      line:{who:'Давина', text:'Пять вечеров — на четыре десятилетия. Память, я смотрю, умеет складывать?'}},
-    {dur:4.8, cam:[-7.0,1.4,-155.0], look:[-10.2,1.1,-155.6],
-     line:{who:'Дух прошлого', text:'Память — не склад, а чемодан: берёшь только то, что по руке. Мы открыли лавку в 84-м: термос на двоих и слово «кооператив». Аркаду поставили в 88-м — «игра про девочку, которая ищет дом».'}},
+    {dur:3.2, cam:[-7.0,1.4,-155.0], look:[-10.2,1.1,-155.6],
+     actors:{'Дух прошлого':{look:'Кайто'}},
+     line:{who:'Дух прошлого', text:'Память — не склад, а чемодан: берёшь только то, что по руке.'}},
+    {dur:4.6, fx:'photo',
+     photo:{src:'assets/memories/mem_1984_viaduct.jpg', zoom:1.10, pan:[-1.2,0.8]},
+     actors:{'Дух прошлого':{look:'Кайто'}},
+     line:{who:'Дух прошлого', text:'Мы открыли лавку в 84-м: термос на двоих и слово «кооператив».'}},
     {dur:3.6, rev:'Дух прошлого',
+     actors:{'Дух прошлого':{look:'Кайто'}},
+     line:{who:'Давина', text:'Термос на двоих… сорок лет таких вечеров. И всё — вот здесь, под снегом?'}},
+    {dur:4.6, fx:'photo',
+     photo:{src:'assets/memories/mem_1988_arcade.jpg', zoom:1.09, pan:[1.2,-0.8]},
+     actors:{'Дух прошлого':{look:'Кайто'}},
+     line:{who:'Дух прошлого', text:'Аркаду поставили в 88-м — «игра про девочку, которая ищет дом».'}},
+    {dur:3.6, rev:'Дух прошлого',
+     actors:{'Дух прошлого':{look:'Кайто'}},
      line:{who:'Давина', text:'Про девочку, которая ищет дом… Аркада названа моим именем. Он что — знал, что я приду?'}},
-    {dur:4.4, cam:[-6.8,1.5,-154.6], look:[-10.2,1.1,-155.6],
+    {dur:4.8, fx:'photo',
+     photo:{src:'assets/memories/mem_1992_shop.jpg', zoom:1.09, pan:[-1,-1]},
+     actors:{'Дух прошлого':{look:'Кайто'}},
      line:{who:'Дух прошлого', text:'Никто не знал. Игры узнают раньше нас всех. Сорок Рождеств подряд лавка не спала до полуночи: пока играет музыка в аркаде — улица жива.'}},
     {dur:3.0, rev:'Дух прошлого',
+     actors:{'Дух прошлого':{look:'Кайто'}},
      line:{who:'Давина', text:'А сейчас? Сейчас лавка спит?'}},
-    {dur:5.4, cam:[-7.2,1.3,-155.2], look:[-10.2,1.05,-155.6],
-     actors:{'Дух прошлого':{fade:1, fadeTo:0.85}},
+    {dur:5.4, fx:'photo',
+     photo:{src:'assets/memories/mem_xmas_eve.jpg', zoom:1.12, pan:[0.8,0.6]},
+     actors:{'Дух прошлого':{fade:1, fadeTo:0.85, look:'Кайто'}},
      line:{who:'Дух прошлого', text:'Он умер семь лет назад, в сочельник. А Куроганэ каждый вечер протирает экран аркады и молчит. Поднял цену игры с десяти йен до пятидесяти — «за электричество». Он думает, что держит лавку. Это лавка держит его.'}},
     {dur:3.8, rev:'Дух прошлого',
+     actors:{'Дух прошлого':{look:'Кайто'}},
      line:{who:'Давина', text:'…Значит, он всё ещё любит. Просто у его любви — тариф за электричество.'}},
     {dur:4.8, fx:'shimmer',
      cam:[-7.4,1.25,-155.0], look:[-10.2,1.0,-155.6],
-     actors:{'Дух прошлого':{fade:0.85, fadeTo:0.0}},
+     actors:{'Дух прошлого':{fade:0.85, fadeTo:0.0, look:'Кайто'}},
      line:{who:'Дух прошлого', text:'Любовь всегда платит по счётчику, девочка с ушками. Иди: настоящее не любит ждать. Пусть вторая песнь найдёт тебя сама.'}},
     {dur:4.8, fx:'bell',
      cam:[-1.0,1.45,-158.2], look:[-2.2,1.15,-161.4],
@@ -5765,22 +6211,26 @@ const SCN_SONG1_FINAL={
 const SCN_GHOST_FADE={
   beats:[
     {dur:3.4, cam:[31.6,1.35,-185.4], look:[33.3,1.2,-186.7],
-     actors:{'Призрак Маруямы':{fade:0.55, fadeTo:0.45}},
+     actors:{'Призрак Маруямы':{fade:0.55, fadeTo:0.45, look:'Кайто', pose:'nod'}},
      line:{who:'Призрак Маруямы', text:'Сыграй, дорогое. Она ждала тебя — не меня.'}},
     {dur:3.4, rev:'Призрак Маруямы',
+     actors:{'Призрак Маруямы':{look:'Кайто'}},
      line:{who:'Давина', text:'«Она» — это игра? Автомат у стены ждёт… меня?'}},
     {dur:4.4, cam:[32.3,1.2,-187.5], look:[33.3,1.15,-186.7], fx:'blip',
-     actors:{'Призрак Маруямы':{fade:0.45, fadeTo:0.32}},
+     actors:{'Призрак Маруямы':{fade:0.45, fadeTo:0.32, look:'Кайто', pose:'point'}},
      line:{who:'Призрак Маруямы', text:'В этом лавочном мире всё имеет привычки, Давина. Даже картриджи. Сорок лет — и все привычки стали обещаниями.'}},
     {dur:3.4, rev:'Призрак Маруямы',
+     actors:{'Призрак Маруямы':{look:'Кайто'}},
      line:{who:'Давина', text:'А у вас какая привычка? Кроме как появляться в телевизорах и пугать стримерш?'}},
-    {dur:5.0, cam:[33.6,1.5,-185.2], look:[33.3,1.2,-186.7],
-     actors:{'Призрак Маруямы':{fade:0.32, fadeTo:0.16}},
+    {dur:5.0, cam:[33.6,1.5,-185.2], cam2:[33.9,1.42,-184.6],
+     look:[33.3,1.2,-186.7], look2:[33.3,1.15,-186.7],
+     actors:{'Призрак Маруямы':{fade:0.32, fadeTo:0.16, look:'Кайто'}},
      line:{who:'Призрак Маруямы', text:'Привычка оставаться. Свидетель входит в чужие двери одна — таково правило. Но запомни лицо Куроганэ, когда он думает, что на него не смотрят: это и есть ответ.'}},
     {dur:3.6, rev:'Призрак Маруямы',
+     actors:{'Призрак Маруямы':{look:'Кайто'}},
      line:{who:'Давина', text:'Я запомню. …Маруяма-сан. А вас? Вас кто-нибудь запомнит?'}},
     {dur:3.6, cam:[33.9,1.6,-184.2], look:[32.6,1.2,-187.2],
-     actors:{'Призрак Маруямы':{fade:0.16, fadeTo:0.0}},
+     actors:{'Призрак Маруямы':{fade:0.16, fadeTo:0.0, pose:'bow'}},
      line:{who:'Призрак Маруямы', text:'…а лавка ещё постоит. Снег идёт — значит, я рядом.'}}
   ],
   onEnd(){
@@ -7497,6 +7947,18 @@ function makePerson(key, name, path, speed, dialog, v){
             pauseMin:(v&&v.pause)?v.pause[0]:0.6, pauseMax:(v&&v.pause)?v.pause[1]:2.4 };
   w.update=(dt)=>{
     w.t+=dt;
+    // v72: во время сцены актёров ведёт режиссёр (DQ_SCN): свой path подавлен,
+    // proc.update продолжает писать походку, DQ_ACT поверх добавляет позу/взгляд
+    if(window.DQ_SCN && DQ_SCN.isActive() && w.obj.userData._scn){
+      const sw=w.obj.userData._scnWalk;
+      w.moving=!!(sw&&sw.moving);
+      w.obj.position.y = w.hover
+        ? groundAt(w.obj.position.x, w.obj.position.z)+0.045+Math.sin(w.t*0.9)*0.028
+        : groundAt(w.obj.position.x, w.obj.position.z);
+      proc.update(dt, {moving:w.moving, run:false, onGround:true, vy:0});
+      if(window.DQ_ACT) DQ_ACT.apply(w, dt);
+      return;
+    }
     const target=w.path[w.idx];
     const dx=target[0]-w.obj.position.x, dz=target[1]-w.obj.position.z;
     const d=Math.hypot(dx,dz);
@@ -7524,6 +7986,7 @@ function makePerson(key, name, path, speed, dialog, v){
       ? groundAt(w.obj.position.x, w.obj.position.z)+0.045+Math.sin(w.t*0.9)*0.028
       : groundAt(w.obj.position.x, w.obj.position.z);
     proc.update(dt, {moving:w.moving, run:false, onGround:true, vy:0});
+    if(window.DQ_ACT) DQ_ACT.apply(w, dt);   // v72: слой поз/взгляда (после proc)
   };
   G.walkers.push(w);
   // v71: «скрытые» духи не регистрируются в диалогах до своего часа —
@@ -8138,8 +8601,59 @@ const SONG1_SPARKS=[
   [-9.0,-163.2,'✦ 1992. Лавка гудит до утра: диски, картриджи, споры — какой картридж завезти первым. Даже Куроганэ смеётся — впервые за год.'],
   [-1.4,-153.4,'✦ Семь лет назад. Сочельник. Маруяма погасил свет последним — утром лавка не открылась. С тех пор Куроганэ молча протирает экран аркады.']
 ];
+// v72: фото к каждому воспоминанию (архив пользователя, JPEG q82,
+// ~1.4 МБ на все пять — активы отдельно, монолит не растёт)
+const SONG1_MEMS=[
+  'assets/memories/mem_1984_viaduct.jpg',
+  'assets/memories/mem_1988_tree.jpg',
+  'assets/memories/mem_1988_arcade.jpg',
+  'assets/memories/mem_1992_shop.jpg',
+  'assets/memories/mem_xmas_eve.jpg'
+];
 const GHOST_POS=[33.3,-186.7], CAB_POS=[30.95,-188.55], SHOP_CLERK_POS=[36.3,-185.95];
 G.quest={stage:0, sparks:0, sparksTotal:0, init:false, song:0, song1Got:0};
+
+// ---------- v72: ФОТО-ВОСПОМИНАНИЕ вне сцены (сбор искры у ёлки) ----------
+// Полноэкранное фото с медленным наездом (Ken Burns) и подписью; скрывается
+// само через ~5 с. Отдельный слой (#memphoto, z 30) — не путать со сценовым
+// #scnphoto (37): фото искры не блокирует игру и не трогает HUD.
+let _memPhoto=null, _memPhotoT=null, _memShownAt=0;
+function showMemoryPhoto(src, caption){
+  if(!_memPhoto){
+    _memPhoto=document.createElement('div');
+    _memPhoto.id='memphoto';
+    _memPhoto.style.cssText='position:fixed;left:0;top:0;width:100%;height:100%;z-index:30;'+
+      'pointer-events:none;opacity:0;transition:opacity .6s ease;background-size:cover;'+
+      'background-position:center';
+    const cap=document.createElement('div');
+    cap.id='memcap';
+    cap.style.cssText='position:absolute;left:0;right:0;bottom:4.5%;text-align:center;'+
+      'font-family:Georgia,serif;color:#f5f2ea;font-size:clamp(13px,1.9vw,17px);'+
+      'line-height:1.5;padding:0 8vw;text-shadow:0 1px 6px #000,0 0 14px #000';
+    _memPhoto.appendChild(cap);
+    document.body.appendChild(_memPhoto);
+  }
+  _memPhoto.querySelector('#memcap').textContent=caption||'';
+  // v72: появление только после фактической загрузки JPEG — без чёрного кадра
+  _memPhoto.style.opacity='0';
+  const im=new Image();
+  im.onload=()=>{
+    if(!_memPhoto) return;
+    _memPhoto.style.backgroundImage='url("'+src+'")';
+    _memPhoto.style.transition='none';
+    _memPhoto.style.transform='scale(1) translate(0%,0%)';
+    _memPhoto.style.opacity='1';
+    requestAnimationFrame(()=>{
+      if(!_memPhoto) return;
+      _memPhoto.style.transition='opacity .6s ease, transform 5.8s linear';
+      _memPhoto.style.transform='scale(1.07) translate(0.6%,-0.5%)';
+    });
+  };
+  im.src=src;
+  if(_memPhotoT) clearTimeout(_memPhotoT);
+  _memShownAt=performance.now();
+  _memPhotoT=setTimeout(()=>{ if(_memPhoto) _memPhoto.style.opacity='0'; }, 5200);
+}
 
 function questToast(msg, ms){
   let t=document.getElementById('qtoast');
@@ -8620,17 +9134,23 @@ G.questOnTalk=(who)=>{
 // onEnd сцены встречи (SCN_SONG1_START)
 function spawnSong1Sparks(){
   questToast('Дух поднимает руку — и прошлое рассыпается искрами вокруг ёлки…', 5600);
-  for(const [x,z,line] of SONG1_SPARKS){
+  SONG1_SPARKS.forEach(([x,z,line],i)=>{
     const s=makeSpark(x,z,true);
     s.userData.line=line;
+    s.userData.mem=SONG1_MEMS[i]||null;   // v72: фото этого воспоминания
     G.sparks.push(s);
-  }
+  });
   G.quest.sparksTotal=G.sparks.length; updSpk();
   setObj('Соберите воспоминания Духа прошлого (✦ 0/5)');
 }
 function updateQuest(){
   if(!G.quest.init) return;
   const t=performance.now()/1000;
+  // v72: страховка скрытия фото воспоминания — по игровым кадрам (setTimeout
+  // не срабатывает при виртуальной прокачке кадров в headless-проверках)
+  if(_memPhoto && _memPhoto.style.opacity==='1' && performance.now()-_memShownAt>5200){
+    _memPhoto.style.opacity='0';
+  }
   const pz=G.player.pos;
   for(const s of G.sparks){
     if(!s.visible) continue;
@@ -8642,6 +9162,9 @@ function updateQuest(){
       // v70: искра-воспоминание («Песнь первая») — показать память + нота
       if(s.userData.line){
         questToast(s.userData.line, 8000);
+        // v72: к воспоминанию — его ФОТОГРАФИЯ (Ken Burns, ~5 с, как «дух
+        // показывает вечера»); вне сцены, поверх мира, HUD не трогает
+        if(s.userData.mem) showMemoryPhoto(s.userData.mem, s.userData.line);
         if(window.DQ_SFX) DQ_SFX.chime(Math.min(6,(G.quest.song1Got||0)));
         const q=G.quest;
         if(q.stage===5){
