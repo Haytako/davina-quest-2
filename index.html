@@ -12,7 +12,7 @@ html,body{background:#0c0f14;overflow:hidden;font-family:'Segoe UI',system-ui,sa
 #banner{position:fixed;top:44px;left:50%;transform:translateX(-50%);z-index:6;color:#fff;text-align:center;opacity:0;transition:opacity 1.2s;pointer-events:none;text-shadow:0 1px 10px rgba(10,20,40,.55)}
 #banner h1{font-size:30px;font-weight:600;letter-spacing:6px}
 #banner p{font-size:13px;letter-spacing:3px;opacity:.85;margin-top:4px}
-#dialog{position:fixed;left:50%;bottom:60px;transform:translateX(-50%);width:min(640px,86vw);background:rgba(12,16,24,.94);border:1px solid rgba(255,255,255,.25);border-radius:10px;padding:14px 18px;z-index:7;display:none;color:#e8ecf2;box-shadow:0 8px 30px rgba(0,0,0,.5)}
+#dialog{position:fixed;left:50%;bottom:60px;transform:translateX(-50%);width:min(640px,86vw);background:#0d1119;border:1px solid rgba(255,255,255,.3);border-radius:10px;padding:14px 18px;z-index:7;display:none;color:#e8ecf2;box-shadow:0 8px 30px rgba(0,0,0,.5)}
 #dialog .who{font-size:14px;font-weight:600;color:#8fc7ff;letter-spacing:1px}
 #dialog .txt{font-size:15px;line-height:1.5;margin-top:6px}
 #dialog .tip{font-size:11px;opacity:.55;margin-top:8px}
@@ -5667,6 +5667,27 @@ const DQ_SCN=(function(){
       // v72: кино-режим диалогов
       waitEl=null, fadeEl=null, fullLine='', typed=0, typing=false,
       waitKey=false, swayT=0, photo=null;
+  // v74: ЕДИНЫЙ механизм приглушения HUD на время катсцены — ОДИН список
+  // элементов и ОДНА пара функций dim/restore, чтобы списки в play() и
+  // endScene() физически не могли разойтись. Причина бага v71–v73: play()
+  // глушел и #dialog (opacity 0.12), а endScene() его восстанавливать не
+  // умел — после первой же катсцены КАЖДОЕ диалоговое окно оставалось на
+  // 12% яркости («полупрозрачные, ничего не видно»), и никакая плотность
+  // фона это не компенсировала. #dialog в списке больше НЕТ: сцена
+  // закрывает его через display:none, а updateDialog() не открывает
+  // диалоги, пока DQ_SCN.isActive() — приглушать его не нужно вовсе.
+  const UI_DIM_SEL='#questhud,#hint,#qtoast,#banner';
+  function dimUi(){
+    document.querySelectorAll(UI_DIM_SEL).forEach(el=>{
+      if(!el.dataset._op) el.dataset._op=el.style.opacity||'1';
+      el.style.opacity='0.12';
+    });
+  }
+  function restoreUi(){
+    document.querySelectorAll(UI_DIM_SEL).forEach(el=>{
+      if(el.dataset._op){ el.style.opacity=el.dataset._op; delete el.dataset._op; }
+    });
+  }
   function ensureDom(){
     if(bars) return;
     const mk=(st)=>{ const d=document.createElement('div');
@@ -5885,8 +5906,8 @@ const DQ_SCN=(function(){
       fadeEl.style.opacity='1';
       setTimeout(()=>{ fadeEl.style.transition='none'; fadeEl.style.opacity='0'; }, 470);
     }
-    document.querySelectorAll('#questhud,#hint,#qtoast,#banner').forEach(el=>{
-      if(el.dataset._op){ el.style.opacity=el.dataset._op; delete el.dataset._op; } });
+    // v74: восстановление HUD — restoreUi(), тот же список, что и в dimUi()
+    restoreUi();
     if(keyHandler){ document.removeEventListener('keydown', keyHandler); keyHandler=null; }
     restoreFades();
     for(const w of G.walkers) if(w.obj.userData){
@@ -5936,9 +5957,8 @@ const DQ_SCN=(function(){
     const dlg=document.getElementById('dialog');
     if(dlg) dlg.style.display='none';
     G.activeDialog=false; G.arrDlg=null;
-    document.querySelectorAll('#questhud,#hint,#qtoast,#banner,#dialog').forEach(el=>{
-      if(!el.dataset._op) el.dataset._op=el.style.opacity||'1';
-      el.style.opacity='0.12'; });
+    // v74: приглушение HUD — dimUi(), список общий с restoreUi() (см. выше)
+    dimUi();
     // v71: сброс кэша камер битов — координаты обратных кадров и точки въезда
     // не должны оставаться от предыдущего показа той же сцены
     for(const bb of scene.beats){
