@@ -26,6 +26,20 @@ html,body{background:#0c0f14;overflow:hidden;font-family:'Segoe UI',system-ui,sa
 #overlay .ctl b{display:inline-block;min-width:88px;color:#ffd479;font-weight:600}
 #overlay .go{margin-top:28px;font-size:15px;letter-spacing:2px;color:#fff;border:1px solid rgba(255,255,255,.35);border-radius:24px;padding:10px 34px;display:inline-block}
 #overlay .note{margin-top:16px;font-size:11px;color:#7a8698;letter-spacing:1px}
+/* v77: кнопки меню и панель настроек звука */
+#overlay .mbtns{margin-top:24px;display:flex;flex-direction:column;gap:10px;align-items:center}
+.mbtn{cursor:pointer;font-family:inherit;font-size:14px;font-weight:600;letter-spacing:3px;color:#fff;background:rgba(18,28,46,.72);border:1px solid rgba(255,255,255,.4);border-radius:24px;padding:12px 42px;transition:background .2s,border-color .2s}
+.mbtn:hover{background:rgba(46,62,94,.85);border-color:#ffd479}
+.mbtn.sec{font-weight:400;font-size:13px;letter-spacing:2px;padding:9px 30px;color:#cdd6e2}
+#setPanel{display:none;flex-direction:column;gap:14px;min-width:340px;max-width:88vw;background:rgba(10,14,22,.92);border:1px solid rgba(255,255,255,.3);border-radius:12px;padding:22px 26px;color:#e8ecf2;cursor:default;box-shadow:0 10px 40px rgba(0,0,0,.5)}
+#setPanel h3{margin:0;font-size:15px;letter-spacing:4px;font-weight:600;color:#ffd479;text-align:center}
+#setPanel .row{display:flex;align-items:center;gap:12px;font-size:13px;color:#b8c2d0}
+#setPanel .row span{min-width:70px}
+#setPanel .row b{min-width:46px;text-align:right;color:#8fc7ff;font-weight:600}
+#setPanel input[type=range]{flex:1;accent-color:#ffd479;cursor:pointer}
+#setPanel .vchk{display:flex;align-items:center;gap:8px;font-size:13px;color:#b8c2d0;cursor:pointer}
+#setPanel .sbtns{display:flex;gap:10px;justify-content:center;margin-top:4px}
+#setPanel .snote{font-size:11px;color:#7a8698;text-align:center;letter-spacing:.5px}
 </style>
 </head>
 <body>
@@ -35,7 +49,11 @@ html,body{background:#0c0f14;overflow:hidden;font-family:'Segoe UI',system-ui,sa
 <div id="dialog"><div class="who"></div><div class="txt"></div><div class="tip">E / Esc — закрыть</div></div>
 <div id="hint"><b>WASD</b> идти · <b>Shift</b> бег · <b>Space</b> прыжок · <b>E</b> говорить · <b>Esc</b> пауза</div>
 <div id="overlay"><div class="box">
-  <h1>ДАВИНА КВЕСТ 2</h1><h2>РОЖДЕСТВЕНСКАЯ ИСТОРИЯ · M1 · ГОРОД В СОЧЕЛЬНИК</h2>
+  <h1>ДАВИНА КВЕСТ 2</h1><h2>РОЖДЕСТВЕНСКАЯ ИСТОРИЯ · ГОРОД В СОЧЕЛЬНИК</h2>
+  <div class="mbtns">
+    <button class="mbtn" id="btnStart">НАЧАТЬ ИСТОРИЮ</button>
+    <button class="mbtn sec" id="btnSet">НАСТРОЙКИ ЗВУКА</button>
+  </div>
   <div class="ctl">
     <b>WASD</b> движение<br>
     <b>МЫШЬ</b> камера за Давиной<br>
@@ -43,8 +61,18 @@ html,body{background:#0c0f14;overflow:hidden;font-family:'Segoe UI',system-ui,sa
     <b>E</b> разговор с горожанами
   </div>
   <div class="go">КЛИК — ВОЙТИ В СОЧЕЛЬНИК</div>
-  <div class="note">сценарий утверждён · снегопад · праздничный город · история начинается</div>
-</div></div>
+  <div class="note">озвучка реплик · музыка · снегопад · история четырёх песен</div>
+</div>
+<div id="setPanel">
+  <h3>НАСТРОЙКИ ЗВУКА</h3>
+  <div class="row"><span>Музыка</span><input type="range" id="volMus" min="0" max="100" step="1"><b id="valMus">80%</b></div>
+  <div class="row"><span>Эффекты</span><input type="range" id="volSfx" min="0" max="100" step="1"><b id="valSfx">85%</b></div>
+  <div class="row"><span>Голоса</span><input type="range" id="volVox" min="0" max="100" step="1"><b id="valVox">100%</b></div>
+  <label class="vchk"><input type="checkbox" id="voxOnChk"> озвучивать реплики персонажей</label>
+  <div class="sbtns"><button class="mbtn sec" id="voxTest">ПРОВЕРИТЬ ГОЛОС</button><button class="mbtn sec" id="setClose">ЗАКРЫТЬ</button></div>
+  <div class="snote">голос — синтез речи браузера · настройки сохраняются автоматически</div>
+</div>
+</div>
 <script>/**
  * @license
  * Copyright 2010-2021 Three.js Authors
@@ -4407,6 +4435,7 @@ function initSky(){
 function initLights(){
   const hemi = new THREE.HemisphereLight(0x55688e, 0x252a34, 0.55);
   G.scene.add(hemi);
+  G.hemiLight = hemi;   // v76: для состояний мира (Будущее — серый рассвет)
   const moon = new THREE.DirectionalLight(0xa9bde2, 0.55);
   moon.position.set(-170,220,80);
   moon.castShadow = true;
@@ -4584,12 +4613,19 @@ function dpNetUI(){
 // только пока есть куда отступать — последний источник качается без лимитов
 // (окно рвёт только МЕДЛЕННЫЙ СТАРТ, скорость самой скачки не ограничена)
 function dpFetchGLB(loader, urls, ok, fail){
+  // v75: источники кончились — честный fail (раньше: fetch(undefined) -> 404 ->
+  // -> next() -> снова [] — БЕСКОНЕЧНЫЙ цикл запросов, загрузка висела вечно)
+  if(!urls.length){ fail(new Error('dpLoadGLB: все источники недоступны')); return; }
   const url=urls[0];
   const lastChance=urls.length<=1;
   const next=()=>dpFetchGLB(loader, urls.slice(1), ok, fail);
   let moved=false;
-  const gate=(!lastChance)?setTimeout(()=>{ move('старт соединения >3.5 c'); },3500):null;
-  let wd=null, last=Date.now(), t0=Date.now();
+  // v75: окно на старт соединения 6 c (было 3.5 c) — при 27 параллельных
+  // запросах часть файлов честно ждёт очереди HTTP/1.1; 3.5 c рвали их
+  // и уводили каскад на зеркало, из-за чего «раньше грузилось за секунды,
+  // теперь долго». Мёртвый источник обычно падает ошибкой сам и быстрее.
+  const gate=(!lastChance)?setTimeout(()=>{ move('старт соединения >6 c'); },6000):null;
+  let wd=null, last=Date.now(), dl0=0;
   const ctrl=('AbortController' in window)?new AbortController():null;
   const move=(why)=>{
     if(moved) return; moved=true;
@@ -4616,13 +4652,17 @@ function dpFetchGLB(loader, urls, ok, fail){
     if(!r.body || !r.body.getReader) return r.arrayBuffer().then(parseBuf);
     const cl=+(r.headers.get('Content-Length')||0);
     const chunks=[]; let got=0;
+    // v75: «черепаший темп» меряется ОТ НАЧАЛА СКАЧКИ (заголовки пришли),
+    // а не от вызова fetch — ожидание в очереди больше не считается скоростью
+    dl0=Date.now();
     const rd=r.body.getReader();
     if(!lastChance) wd=setInterval(()=>{
       // a) полная тишина: ни одного байта 20 c — источник мёртв
       if(Date.now()-last>20000){ try{rd.cancel();}catch(_){} move('нет байтов >20 c'); return; }
-      // б) черепаший темп: за первые 8 c меньше 512 КБ — github.io душит канал,
-      //    зеркало (jsDelivr CDN) отдаст тот же файл в разы быстрее
-      if(Date.now()-t0>8000 && got<524288){ try{rd.cancel();}catch(_){} move('медленная отдача <512 КБ/8 c'); }
+      // б) черепаший темп: за первые 10 c скачки меньше 400 КБ (<40 КБ/с) —
+      //    канал душит, зеркало отдаст тот же файл в разы быстрее.
+      //    Очередь/рукопожатие в замер не входят — быстрый канал не рвётся.
+      if(Date.now()-dl0>10000 && got<409600){ try{rd.cancel();}catch(_){} move('медленная отдача <400 КБ/10 c'); }
     },5000);
     const step=()=>rd.read().then(v=>{
       if(v.done){ new Blob(chunks).arrayBuffer().then(parseBuf); return; }
@@ -4824,11 +4864,20 @@ function updatePlayer(dt){
   p.pos.set(nx,ny,nz);
   // модель Давины: позиция + поворот по движению
   if(G.davina){
-    G.davina.position.set(nx, ny, nz);
-    if(moving) G.modelYaw = lerpAngle(G.modelYaw, Math.atan2(vx,vz), dt*11);
-    G.davina.rotation.y = G.modelYaw;
-    // v32.8: поза считается процедурно из состояния игрока
-    updateDavinaProc(dt, {moving, run, onGround:G.onGround, vy:G.vel.y});
+    // v75: во время сцены Давина — АКТЁР: если режиссёр ведёт её шаг
+    // (_scnWalk), позицию/поворот пишет DQ_SCN.update (он идёт ПОСЛЕ нас
+    // в tick), а proc получает «идёт» от состояния режиссёра.
+    const pAct=(window.DQ_SCN && DQ_SCN.isActive()) ? G._playerActor : null;
+    const pWalk=pAct && pAct.obj===G.davina && pAct.obj.userData._scnWalk;
+    if(pWalk){
+      updateDavinaProc(dt, {moving:!!pWalk.moving, run:false, onGround:true, vy:0});
+    } else {
+      G.davina.position.set(nx, ny, nz);
+      if(moving) G.modelYaw = lerpAngle(G.modelYaw, Math.atan2(vx,vz), dt*11);
+      G.davina.rotation.y = G.modelYaw;
+      // v32.8: поза считается процедурно из состояния игрока
+      updateDavinaProc(dt, {moving, run, onGround:G.onGround, vy:G.vel.y});
+    }
   }
   // камера-орбита сзади, с упором по земле и стенам
   const ty = ny + 1.52;
@@ -5542,7 +5591,11 @@ function animate(){
 // (G.trainX выставляет makeTrain в city.js). Бубенцы колядовщиков и «кто-то
 // рядом» — короткие процедурные пинги. Старт — по первому клику (autoplay).
 const DQ_SFX=(function(){
-  let ctx=null, master=null, trainG=null, trainF=null, windG=null, ready=false,
+  // v77: три шины громкости — музыка (musG), эффекты/атмосфера (sfxG),
+  // общий выход (master). Слайдеры меню настроек управляют musG/sfxG
+  // через applyVol(); озвучка голосов живёт в DQ_VOICE отдельно.
+  let ctx=null, master=null, sfxG=null, musG=null, volM=0.8, volS=0.85,
+      trainG=null, trainF=null, windG=null, ready=false,
       musT=3.5, musPhase=0;
   function ensure(){
     if(ready) return;
@@ -5550,6 +5603,8 @@ const DQ_SFX=(function(){
     if(!AC) return;
     ctx=new AC();
     master=ctx.createGain(); master.gain.value=0.42; master.connect(ctx.destination);
+    sfxG=ctx.createGain(); sfxG.gain.value=volS; sfxG.connect(master);
+    musG=ctx.createGain(); musG.gain.value=volM; musG.connect(master);
     // шумовой буфер (коричневый шум — низкий гул)
     const len=ctx.sampleRate*2, buf=ctx.createBuffer(1,len,ctx.sampleRate);
     const d=buf.getChannelData(0); let last=0;
@@ -5559,7 +5614,7 @@ const DQ_SFX=(function(){
     trainF=ctx.createBiquadFilter(); trainF.type='bandpass';
     trainF.frequency.value=120; trainF.Q.value=0.8;
     trainG=ctx.createGain(); trainG.gain.value=0;
-    src.connect(trainF); trainF.connect(trainG); trainG.connect(master);
+    src.connect(trainF); trainF.connect(trainG); trainG.connect(sfxG);
     src.start();
     // v70: ветер/снег — тот же буфер, но низкочастотнее и тише, с медленным
     // дыханием громкости (update) — фон зимней улицы, а не только поезд
@@ -5567,21 +5622,22 @@ const DQ_SFX=(function(){
     wsrc.playbackRate.value=0.5;
     const wF=ctx.createBiquadFilter(); wF.type='lowpass'; wF.frequency.value=260;
     windG=ctx.createGain(); windG.gain.value=0.035;
-    wsrc.connect(wF); wF.connect(windG); windG.connect(master);
+    wsrc.connect(wF); wF.connect(windG); windG.connect(sfxG);
     wsrc.start();
     ready=true;
   }
-  function ping(freq, vol, dur, when){
+  // v77: bus — целевая шина (sfxG по умолчанию; колядка идёт в musG)
+  function ping(freq, vol, dur, when, bus){
     if(!ready) return;
     const o=ctx.createOscillator(), g=ctx.createGain();
     o.type='sine'; o.frequency.value=freq;
     g.gain.setValueAtTime(vol, ctx.currentTime+when);
     g.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime+when+dur);
-    o.connect(g); g.connect(master);
+    o.connect(g); g.connect(bus||sfxG);
     o.start(ctx.currentTime+when); o.stop(ctx.currentTime+when+dur+0.05);
   }
   // v70: «целеста» — синус + octave-обертон, мягкая атака, долгий хвост
-  function celesta(freq, vol, dur, when){
+  function celesta(freq, vol, dur, when, bus){
     if(!ready) return;
     for(const [mul, v] of [[1,1],[2.001,0.35],[3.02,0.12]]){
       const o=ctx.createOscillator(), g=ctx.createGain();
@@ -5590,11 +5646,30 @@ const DQ_SFX=(function(){
       g.gain.setValueAtTime(0.0001, t);
       g.gain.linearRampToValueAtTime(vol*v, t+0.012);
       g.gain.exponentialRampToValueAtTime(0.0001, t+dur);
-      o.connect(g); g.connect(master);
+      o.connect(g); g.connect(bus||sfxG);
       o.start(t); o.stop(t+dur+0.1);
     }
   }
   const PENTA=[659,784,880,988,1175];
+  // v75: колядка детей у лавки — фиксированная фраза в мажоре, поёт хор
+  // при приближении игрока (триггер по расстоянию, см. addCarolers)
+  const CAROL=[659,784,880,784,659,587,523,587, 659,659,659,0, 784,880,988,880,784,659,587,523, 0,0];
+  const CAROL_D=[.28,.28,.28,.28,.28,.28,.42, .28,.28,.14,.42,.2, .28,.28,.28,.28,.28,.28,.42,.42, .5,.9];
+  let carolOn=false, carolI=0, carolT=0;
+  function carolDist(){
+    const cp=(typeof CAROLER_POS!=='undefined')?CAROLER_POS:null;
+    if(!cp||!G.player) return 6;
+    return Math.hypot(G.player.pos.x-cp[0], G.player.pos.z-cp[1]);
+  }
+  function carolStep(){
+    const i=carolI%CAROL.length, f=CAROL[i], d=CAROL_D[i%CAROL_D.length];
+    if(f){
+      const vol=0.075*Math.max(0.15, Math.min(1, 1-carolDist()/25));
+      celesta(f, vol, 0.55, 0, musG);        // v77: колядка — на шину «Музыка»
+      if(i%4===0) ping(f*2, vol*0.28, 0.3, 0.02, musG);   // бубенцы на сильную долю
+    }
+    carolI++; carolT=d;
+  }
   // v70: музыкальный слой — ля-минорная пентатоника, случайное блуждание по
   // гамме с тягой к тонике; редкие ноты, много воздуха (город слушает колыбельную)
   const MUS=[220,261.63,293.66,329.63,392,440,523.25];
@@ -5603,8 +5678,8 @@ const DQ_SFX=(function(){
     musPhase=Math.max(0, Math.min(MUS.length-1, musPhase));
     if(Math.random()<0.25) musPhase=0;
     const f=MUS[musPhase];
-    celesta(f, 0.055, 2.8, 0);
-    if(Math.random()<0.4) celesta(f*1.5, 0.028, 2.2, 0.35+Math.random()*0.3);
+    celesta(f, 0.055, 2.8, 0, musG);       // v77: музыкальный слой — шина «Музыка»
+    if(Math.random()<0.4) celesta(f*1.5, 0.028, 2.2, 0.35+Math.random()*0.3, musG);
   }
   return {
     ensure,
@@ -5614,6 +5689,8 @@ const DQ_SFX=(function(){
       for(let i=0;i<7;i++) ping(PENTA[Math.floor(Math.random()*PENTA.length)],
         0.05+Math.random()*0.05, 0.5+Math.random()*0.3, i*0.09+Math.random()*0.05);
     },
+    // v75: хор у лавки поёт/замолкает — мелодия идёт в update(), пока on
+    carol(on){ carolOn=!!on; if(!on){ carolI=0; carolT=0; } else carolT=0; },
     // v70: сбор искры — нота поднимается с каждым счётом (I счёт=тоника)
     chime(step){ const i=Math.max(0,Math.min(6,(typeof step==='number'?step:0)));
       const f=[523.25,587.33,659.25,783.99,880,1046.5,1174.7][i];
@@ -5626,8 +5703,12 @@ const DQ_SFX=(function(){
       o.type='triangle'; o.frequency.setValueAtTime(1240,t);
       o.frequency.exponentialRampToValueAtTime(640,t+0.06);
       g.gain.setValueAtTime(0.045,t); g.gain.exponentialRampToValueAtTime(0.001,t+0.09);
-      o.connect(g); g.connect(master); o.start(t); o.stop(t+0.12); },
+      o.connect(g); g.connect(sfxG); o.start(t); o.stop(t+0.12); },
     chimeOld(){ ping(880,0.10,1.2,0); ping(1320,0.06,1.0,0.12); },
+    // v77: громкости из меню настроек (DQ_SET.apply)
+    applyVol(m,s){ volM=Math.max(0,Math.min(1,+m||0)); volS=Math.max(0,Math.min(1,+s||0));
+      if(musG) musG.gain.value=volM; if(sfxG) sfxG.gain.value=volS; },
+    volumes(){ return {mus:volM, sfx:volS}; },
     update(dt){
       if(!ready||!trainG) return;
       if(ctx.state==='suspended') return;
@@ -5641,6 +5722,8 @@ const DQ_SFX=(function(){
       }
       // v70: ветер «дышит» + музыкальный слой раз в ~3-6 с
       if(windG) windG.gain.value=0.030+0.018*Math.sin(performance.now()/1000*0.23);
+      // v75: колядка детей — ноты идут, пока хор «поёт»
+      if(carolOn){ carolT-=dt; if(carolT<=0) carolStep(); }
       musT-=dt;
       if(musT<=0){ musT=3.2+Math.random()*3.4; musicStep(); }
     }
@@ -5649,6 +5732,111 @@ const DQ_SFX=(function(){
 // v70 ФИКС: const не создаёт свойства window — все проверки window.DQ_SFX
 // были ложными, и звуковой слой v48 (поезд, бубенцы, чимы) НИКОГДА не играл.
 window.DQ_SFX=DQ_SFX;
+
+// ---------- v77: ОЗВУЧКА РЕПЛИК (Web Speech API — синтез речи браузера) ----------
+// Аудиофайлов в сборке нет: каждый говорящий получает собственные pitch/rate
+// (карта персонажей ниже, незнакомые имена — хеш-вариация), текст реплик
+// озвучивается в момент показа субтитров/диалога. Громкость — слайдер
+// «Голоса» в меню настроек; нет speechSynthesis — игра работает как раньше.
+const DQ_VOICE=(function(){
+  let vol=1.0, on=true;
+  // карта характеров голоса: p — pitch (высота), r — rate (темп)
+  const MAP={
+    'Давина':        {p:1.18, r:1.05},
+    'Куроганэ':      {p:0.55, r:0.92},
+    'Дух прошлого':  {p:0.92, r:0.93},
+    'Маруяма':       {p:0.85, r:0.9},
+    'Дух настоящего':{p:0.75, r:0.9},
+    'Дух будущего':  {p:0.5,  r:0.8},
+    'Рассказчик':    {p:0.88, r:0.94},
+    'Котаро':        {p:1.32, r:1.08},
+    'Хару':          {p:1.22, r:1.05},
+    'Юкиио':         {p:1.02, r:0.98},
+    'Масато':        {p:1.12, r:1.04},
+    'Тобио':         {p:0.7,  r:0.95},
+    'Продавец':      {p:0.9,  r:1.0},
+    'Курьер':        {p:1.0,  r:1.06},
+    'Нужда':         {p:1.3,  r:1.02},
+    'Невежество':    {p:1.26, r:0.98},
+    'Мина':          {p:1.24, r:1.05},
+    'Юки':           {p:1.2,  r:1.03},
+    'Кайто':         {p:0.98, r:1.05},
+    'Дзюн':          {p:0.8,  r:0.96},
+    'Рё':            {p:0.88, r:1.04},
+    'Сора':          {p:1.3,  r:1.08},
+    'Кэнджи':        {p:0.72, r:0.98},
+    'Рэй':           {p:1.1,  r:1.0},
+    'Дайти':         {p:0.66, r:0.94},
+    'Мэй':           {p:1.34, r:1.1},
+    'Кейко':         {p:1.2,  r:1.02},
+    'Томо':          {p:0.9,  r:1.05},
+    'Клерк у кофе':  {p:0.86, r:1.02}
+  };
+  function hash(s){ let h=0; for(let i=0;i<s.length;i++) h=(h*31+s.charCodeAt(i))|0;
+    return (h>>>0)/4294967295; }
+  function cfg(who){
+    if(!who) return {p:0.9, r:0.95};
+    if(MAP[who]) return MAP[who];
+    const h=hash(String(who));
+    return {p:0.62+h*0.62, r:0.9+h*0.16};   // незнакомые — разнообразие по хешу имени
+  }
+  function supported(){ return typeof window.speechSynthesis!=='undefined' &&
+    typeof window.SpeechSynthesisUtterance!=='undefined'; }
+  function pickVoice(){
+    try{
+      const vs=window.speechSynthesis.getVoices()
+        .filter(v=>/^ru([-_]|$)/i.test(v.lang||''));
+      return vs.length?vs[0]:null;
+    }catch(e){ return null; }
+  }
+  function say(who, text){
+    if(!on||!vol) return;
+    if(!supported()||!text) return;
+    cancel();
+    try{
+      const u=new window.SpeechSynthesisUtterance(String(text));
+      u.lang='ru-RU';
+      const v=pickVoice(); if(v) u.voice=v;
+      const c=cfg(who);
+      u.pitch=Math.max(0.1,Math.min(2,c.p));
+      u.rate =Math.max(0.5,Math.min(2,c.r));
+      u.volume=Math.max(0,Math.min(1,vol));
+      window.speechSynthesis.speak(u);
+    }catch(e){}
+  }
+  function cancel(){ try{ if(typeof window.speechSynthesis!=='undefined')
+    window.speechSynthesis.cancel(); }catch(e){} }
+  return { say, cancel,
+    setVol(v){ vol=Math.max(0,Math.min(1,+v||0)); if(!vol) cancel(); },
+    setOn(b){ on=!!b; if(!on) cancel(); },
+    supported };
+})();
+window.DQ_VOICE=DQ_VOICE;
+
+// ---------- v77: НАСТРОЙКИ ЗВУКА (localStorage + единая точка применения) ----------
+// Слайдеры «Музыка/Эффекты/Голоса» и выключатель озвучки. Панель меню
+// читает/пишет только через DQ_SET — источник истины один.
+const DQ_SET=(function(){
+  const DEF={mus:0.8, sfx:0.85, vox:1.0, voxOn:true};
+  const st={}; for(const k in DEF) st[k]=DEF[k];
+  try{
+    const raw=localStorage.getItem('dq2_audio_v1');
+    if(raw){ const p=JSON.parse(raw);
+      for(const k in DEF) if(k in p) st[k]=p[k]; }
+  }catch(e){}
+  function save(){ try{ localStorage.setItem('dq2_audio_v1', JSON.stringify(st)); }catch(e){} }
+  function apply(){
+    if(window.DQ_SFX && DQ_SFX.applyVol) DQ_SFX.applyVol(st.mus, st.sfx);
+    if(window.DQ_VOICE){ DQ_VOICE.setVol(st.vox); DQ_VOICE.setOn(st.voxOn); }
+  }
+  return {
+    get(k){ return st[k]; },
+    set(k,v){ if(k in st){ st[k]=v; save(); apply(); } },
+    apply
+  };
+})();
+window.DQ_SET=DQ_SET;
+DQ_SET.apply();   // применить сохранённые громкости к шинам и озвучке сразу
 
 // ---------- v70: СЦЕНЫ — кат-сцены внутри 3D-мира ----------
 // Ключевые моменты сюжета играются СЦЕНАМИ, а не окнами диалогов: letterbox,
@@ -5666,7 +5854,7 @@ const DQ_SCN=(function(){
       fxBurst=[], fadeCache=null,
       // v72: кино-режим диалогов
       waitEl=null, fadeEl=null, fullLine='', typed=0, typing=false,
-      waitKey=false, swayT=0, photo=null;
+      waitKey=false, photo=null;
   // v74: ЕДИНЫЙ механизм приглушения HUD на время катсцены — ОДИН список
   // элементов и ОДНА пара функций dim/restore, чтобы списки в play() и
   // endScene() физически не могли разойтись. Причина бага v71–v73: play()
@@ -5760,7 +5948,20 @@ const DQ_SCN=(function(){
       photo.style.opacity='0';
     }
   }
-  function findActor(n){ return G.walkers.find(w=>w.name===n); }
+  // v75: «Давина»/«Кайто» в акторах — ЭТО ИГРОК (в walkers её нет — G.davina
+  // живёт отдельно). Раньше look:'Кайто' не резолвился вовсе, а строка 'Кайто',
+  // попав в код поворота корпуса как массив [x,z], давала NaN в rotation.y —
+  // актёр (первый дух!) визуально ИСЧЕЗАЛ. Псевдо-актёр игрока даёт сценам
+  // и её игру: позы/взгляд/шаг ведутся режиссёром, как у NPC.
+  function findActor(n){
+    if(n==='Давина'||n==='Кайто'){
+      if(!G.davina) return null;
+      if(!G._playerActor) G._playerActor={obj:G.davina, proc:null, name:'Давина'};
+      G._playerActor.proc=(typeof DP_PLAYER!=='undefined')?DP_PLAYER:null;
+      return G._playerActor;
+    }
+    return G.walkers.find(w=>w.name===n);
+  }
   function setFade(a, v){
     if(!a) return;
     if(!fadeCache) fadeCache=new Map();
@@ -5808,11 +6009,17 @@ const DQ_SCN=(function(){
   function camEase(c, from, to, s){
     c.set(from.x+(to.x-from.x)*s, from.y+(to.y-from.y)*s, from.z+(to.z-from.z)*s);
   }
-  // v71: цвет имени говорящего — Давина голубая, призрак бледный, духи золотые
+  // v71: цвет имени говорящего — v76: + персонажи глав 2-4
   function whoColor(n){
     if(!n) return '#f0d8a0';
     if(n.indexOf('Давина')===0) return '#a9d6ff';
     if(n.indexOf('Призрак')===0) return '#cfe3ff';
+    if(n.indexOf('Дух настоящего')===0) return '#bfe3a8';
+    if(n.indexOf('Куроганэ')===0) return '#c9d4e4';
+    if(n==='Рассказчик') return '#d8d2c0';
+    if(n==='Голоса из снега') return '#e8f0ff';
+    if(n==='Масато'||n==='Тобио'||n==='Продавец') return '#e8c8a0';
+    if(n==='Юкиио'||n==='Нужда'||n==='Невежество'||n==='Курьер') return '#ffd0c8';
     return '#f0d8a0';
   }
   // v71: скрыть актёров бита, который закончился «в ноль» (растворение)
@@ -5891,6 +6098,8 @@ const DQ_SCN=(function(){
       typed=0; typing=true;
       sub.textContent='';
       if(window.DQ_SFX) DQ_SFX.page();
+      // v77: озвучка реплики — синтез речи голосом персонажа (см. DQ_VOICE)
+      if(window.DQ_VOICE) DQ_VOICE.say(b.line.who, fullLine);
     } else { sub.textContent=''; subWho.style.display='none'; typing=false; fullLine=''; }
     b._played=true;
   }
@@ -5908,6 +6117,8 @@ const DQ_SCN=(function(){
     }
     // v74: восстановление HUD — restoreUi(), тот же список, что и в dimUi()
     restoreUi();
+    // v77: сцена закончилась — замолчать (голос не должен тянуться в игру)
+    if(window.DQ_VOICE) DQ_VOICE.cancel();
     if(keyHandler){ document.removeEventListener('keydown', keyHandler); keyHandler=null; }
     restoreFades();
     for(const w of G.walkers) if(w.obj.userData){
@@ -5915,6 +6126,14 @@ const DQ_SCN=(function(){
       delete w.obj.userData._scnWalk;
       delete w.obj.userData._scnPose;   // поза плавно гасится в DQ_ACT.apply
       delete w.obj.userData._scnLook;
+    }
+    // v75: Давина тоже была актёром — снять сценное состояние (позицию и
+    // поворот вернёт updatePlayer со следующего кадра)
+    if(G.davina && G.davina.userData){
+      delete G.davina.userData._scn;
+      delete G.davina.userData._scnWalk;
+      delete G.davina.userData._scnPose;
+      delete G.davina.userData._scnLook;
     }
     if(photo) setPhoto(null);
     const cb=onEnd; onEnd=null;
@@ -5970,7 +6189,7 @@ const DQ_SCN=(function(){
     bars.forEach(b=>b.style.height='9%');
     wrap.style.display='block';
     // v72: ждущий режим и подсказка сбрасываются на каждый показ сцены
-    waitKey=false; swayT=0; if(waitEl) waitEl.style.display='none';
+    waitKey=false; if(waitEl) waitEl.style.display='none';
     // v72: вход в сцену — из черноты (кино-шторка)
     if(fadeEl){
       fadeEl.style.transition='none'; fadeEl.style.opacity='1';
@@ -6081,16 +6300,24 @@ const DQ_SCN=(function(){
         a.obj.position.set(st.x0+(st.x1-st.x0)*mv, a.obj.position.y, st.z0+(st.z1-st.z0)*mv);
       }
       if(st.look){
-        // v72: доворот корпуса плавный (dt·6, как зеваки v48) — голова дожимает
-        // остаток в DQ_ACT (взгляд)
-        const ty=Math.atan2(st.look[0]-a.obj.position.x, st.look[1]-a.obj.position.z);
-        let dy=ty-a.obj.rotation.y; dy=Math.atan2(Math.sin(dy),Math.cos(dy));
-        a.obj.rotation.y+=dy*Math.min(1,dt*6);
+        // v75: look бывает СТРОКОЙ (имя актёра, «Давина» — игрок) или [x,z].
+        // Раньше строка шла прямо в atan2 → NaN → модель исчезала из сцены.
+        let tx=null, tz=null;
+        if(Array.isArray(st.look)){ tx=st.look[0]; tz=st.look[1]; }
+        else { const t2=findActor(st.look); if(t2){ tx=t2.obj.position.x; tz=t2.obj.position.z; } }
+        if(tx!==null){
+          const ty=Math.atan2(tx-a.obj.position.x, tz-a.obj.position.z);
+          let dy=ty-a.obj.rotation.y; dy=Math.atan2(Math.sin(dy),Math.cos(dy));
+          a.obj.rotation.y+=dy*Math.min(1,dt*6);
+        }
       }
       if(st.fade1!==undefined){
         const f0=(st.fade0!==undefined?st.fade0:1);
         setFade(a, f0+(st.fade1-f0)*k);
       }
+      // v75: позы/взгляд ДЛЯ ИГРОКА-АКТЁРА. NPC получают DQ_ACT в своём
+      // w.update (tick идёт раньше режиссёра), у игрока своей обёртки нет.
+      if(a===G._playerActor && window.DQ_ACT) DQ_ACT.apply(a, dt);
     }
     // v72: печатание реплики (кино-режим)
     if(typing && fullLine){
@@ -6118,22 +6345,9 @@ const DQ_SCN=(function(){
         bi++; startBeat();
       }
     }
-    // v72: «живая камера» — микродрожь от руки оператора (сумма двух синусов);
-    // в orbit не применяется (облёт чистый), в ожидании реплики — дыхание
-    if(!b.orbit){
-      const hh=(b.handheld!==undefined)?b.handheld:0.012;
-      if(hh){
-        const shx=Math.sin(t*Math.PI*2*0.7)*0.6+Math.sin(t*Math.PI*2*1.3)*0.4;
-        const shy=Math.sin(t*Math.PI*2*1.1+1.3)*0.5;
-        G.camera.position.x+=hh*shx;
-        G.camera.position.y+=hh*shy*0.6;
-        G.camera.rotation.z+=hh*Math.sin(t*Math.PI*2*0.9)*0.35;
-      }
-    }
-    if(waitKey){
-      swayT+=dt;
-      G.camera.rotateZ(Math.sin(swayT*1.7)*0.0045);
-    }
+    // v75: «живая камера» УДАЛЕНА — микродрожь/ролл читались как «качка на
+    // корабле в шторм». Стиль режиссуры — Wing Commander IV: ШТАТИВНЫЕ кадры
+    // и склейки монтажом, камера между битами неподвижна.
   }
   return { play, update, skip, isActive:()=>active,
            beatInfo:()=>({bi, n:beats?beats.length:0, t:+t.toFixed(2)}) };
@@ -6231,35 +6445,47 @@ window.DQ_ACT=DQ_ACT;
 // Биты rev:'Имя' — обратный кадр: камера смотрит на Давину, когда говорит она;
 // биты cam/look — на собеседника. Цвет имени в субтитрах — по говорящему.
 const SCN_SONG1_START={
+  // v75: дух ВЫХОДИТ ИЗ СНЕГА на чистое место (радиус кроны главной ёлки
+  // при scale 1.6 — 3.44 м; старые точки [-8.6/-10.2, -155.6] клали его
+  // ВНУТРЬ ветвей — «застрял в ёлке» и не виден в диалогах). Фото из сцен
+  // убраны (п.3): воспоминания показываются ТОЛЬКО при сборе пяти искр.
+  // Реплики переписаны живым языком (п.5), Давина — полноправный актёр (п.4).
   beats:[
     {dur:4.4, fx:'bell',
      orbit:{c:[-6,-158], r:10.5, a0:3.0, a1:3.8, y:2.6, ly:2.2},
-     actors:{'Дух прошлого':{fade:0.0, fadeTo:1.0, look:'Кайто'}},
-     line:{who:'Дух прошлого', text:'Ты пришла, девочка с ушками. Снег помнит всё, что здесь случалось.'}},
+     actors:{'Дух прошлого':{fade:0.0, fadeTo:1.0, look:'Давина'},
+             'Давина':{look:'Дух прошлого', pose:'headShake'}},
+     line:{who:'Дух прошлого', text:'Ты пришла… Я тебя помню, девочка с ушками. Снег в этом городе помнит всё: каждый шаг, каждый смех — и каждую ёлку.'}},
     {dur:3.8, rev:'Дух прошлого',
-     actors:{'Дух прошлого':{look:'Кайто'}},
-     line:{who:'Давина', text:'Вы только что… вышли из снега. У нас в Эльтании так умеют только воспоминания и коты.'}},
+     actors:{'Дух прошлого':{look:'Давина'},
+             'Давина':{look:'Дух прошлого'}},
+     line:{who:'Давина', text:'Вы только что вышли прямо из снега?! У нас в Эльтании так умеют разве что коты — и то если очень захотят.'}},
     {dur:4.6, wait:'arrive',
-     cam:[-6.4,1.55,-155.2], look:[-10.2,1.15,-155.6], fx:'photo',
-     photo:{src:'assets/memories/mem_1988_tree.jpg', zoom:1.10, pan:[-1.2,0.8]},
-     actors:{'Дух прошлого':{walkTo:[-8.6,-155.9], speed:0.9, look:'Кайто'}},
-     line:{who:'Дух прошлого', text:'Я — Рождество прошлого. Лавка, аркада, ёлка — всё это было другим и всё было тем же.'}},
+     cam:[-6.4,1.55,-155.2], look:[-11.4,1.15,-153.8],
+     actors:{'Дух прошлого':{walkTo:[-10.8,-154.4], speed:0.9, look:'Давина'},
+             'Давина':{look:'Дух прошлого'}},
+     line:{who:'Дух прошлого', text:'Меня зовут Рождество прошлого. Я — все эти вечера: лавка, аркада, вот эта ёлка. Побудь со мной немного, Свидетель.'}},
     {dur:3.8, rev:'Дух прошлого',
-     actors:{'Дух прошлого':{look:'Кайто', pose:'headShake'}},
-     line:{who:'Давина', text:'Рождество прошлого… Значит, вы — один из трёх. Призрак говорил: после него придут три духа, и их нельзя отменить.'}},
-    {dur:4.0, cam:[-6.6,1.4,-154.9], look:[-10.2,1.2,-155.6],
-     actors:{'Дух прошлого':{look:'Кайто'}},
-     line:{who:'Дух прошлого', text:'Старый шут даже отсюда раздаёт мои визитки. Да: их нельзя отменить. Но их можно прожить — в этом всё отличие.'}},
+     actors:{'Дух прошлого':{look:'Давина'},
+             'Давина':{look:'Дух прошлого', pose:'nod'}},
+     line:{who:'Давина', text:'Рождество прошлого… Значит, вы один из трёх. Призрак предупреждал: после него придут три духа — и их не отменить.'}},
+    {dur:4.0, cam:[-6.6,1.4,-154.9], look:[-11.4,1.2,-153.8],
+     actors:{'Дух прошлого':{look:'Давина', pose:'headShake'},
+             'Давина':{look:'Дух прошлого'}},
+     line:{who:'Дух прошлого', text:'Старик и оттуда шутит — привычка за сорок лет. Отменить нельзя, это правда. Но можно прожить иначе — в этом и вся разница.'}},
     {dur:3.4, rev:'Дух прошлого',
-     actors:{'Дух прошлого':{look:'Кайто'}},
-     line:{who:'Давина', text:'Тогда показывайте, дух-сан. Я пришла посмотреть на город — и умею смотреть внимательно.'}},
+     actors:{'Дух прошлого':{look:'Давина'},
+             'Давина':{look:'Дух прошлого'}},
+     line:{who:'Давина', text:'Тогда показывайте. Я умею смотреть внимательно — даже чат зовёт меня «глазами района».'}},
     {dur:4.6, fx:'burst', at:[-6,3.5,-158],
-     cam:[-1.2,2.7,-151.6], look:[-7.8,1.3,-156.2],
-     actors:{'Дух прошлого':{look:'Кайто', pose:'reachUp'}},
-     line:{who:'Дух прошлого', text:'Мои вечера рассыпались искрами вокруг ёлки. Собери их — и я расскажу тебе, каким был этот город.'}},
+     cam:[-1.2,2.7,-151.6], look:[-8.5,1.3,-155.8],
+     actors:{'Дух прошлого':{look:'Давина', pose:'reachUp'},
+             'Давина':{look:'Дух прошлого'}},
+     line:{who:'Дух прошлого', text:'Мои вечера рассыпались искрами вокруг ёлки. Собери их — и я расскажу тебе, каким этот город был и почему таким остался.'}},
     {dur:3.2, rev:'Дух прошлого',
-     actors:{'Дух прошлого':{look:'Кайто'}},
-     line:{who:'Давина', text:'Искры, значит. Соберу все до одной — и вернусь сдать экзамен.'}}
+     actors:{'Дух прошлого':{look:'Давина'},
+             'Давина':{look:'Дух прошлого', pose:'nod'}},
+     line:{who:'Давина', text:'Искры так искры. Соберу все до одной — я не из тех, кто бросает дело на середине.'}}
   ],
   onEnd(){
     if(G.quest.stage===4){
@@ -6270,52 +6496,67 @@ const SCN_SONG1_START={
   }
 };
 const SCN_SONG1_FINAL={
+  // v75: фото-биты убраны — воспоминания показываются ТОЛЬКО при сборе искр
+  // (showMemoryPhoto на подборе). Реплики переписаны живым языком; дух ходит,
+  // жестикулирует, тает; Давина кивает и отвечает.
   beats:[
     {dur:3.8, fx:'burst', at:[-6,3.4,-158],
-     cam:[-10.0,1.5,-153.6], look:[-10.2,1.15,-155.6],
-     actors:{'Дух прошлого':{look:'Кайто'}},
-     line:{who:'Дух прошлого', text:'Все пять… Ты собрала моё Рождество, Давина.'}},
+     cam:[-10.0,1.5,-152.6], look:[-11.4,1.15,-153.8],
+     actors:{'Дух прошлого':{look:'Давина', pose:'laugh'},
+             'Давина':{look:'Дух прошлого'}},
+     line:{who:'Дух прошлого', text:'Все пять… Каждый вечер снова при мне. Спасибо тебе, Давина. По-настоящему спасибо.'}},
     {dur:3.4, rev:'Дух прошлого',
-     actors:{'Дух прошлого':{look:'Кайто'}},
-     line:{who:'Давина', text:'Пять вечеров — на четыре десятилетия. Память, я смотрю, умеет складывать?'}},
-    {dur:3.2, cam:[-7.0,1.4,-155.0], look:[-10.2,1.1,-155.6],
-     actors:{'Дух прошлого':{look:'Кайто'}},
-     line:{who:'Дух прошлого', text:'Память — не склад, а чемодан: берёшь только то, что по руке.'}},
-    {dur:4.6, fx:'photo',
-     photo:{src:'assets/memories/mem_1984_viaduct.jpg', zoom:1.10, pan:[-1.2,0.8]},
-     actors:{'Дух прошлого':{look:'Кайто'}},
-     line:{who:'Дух прошлого', text:'Мы открыли лавку в 84-м: термос на двоих и слово «кооператив».'}},
+     actors:{'Дух прошлого':{look:'Давина'},
+             'Давина':{look:'Дух прошлого'}},
+     line:{who:'Давина', text:'Пять вечеров — а в них уместились четыре десятилетия. У памяти отличная упаковка.'}},
+    {dur:3.2, cam:[-7.0,1.4,-154.4], look:[-11.4,1.1,-153.8],
+     actors:{'Дух прошлого':{look:'Давина', pose:'nod'},
+             'Давина':{look:'Дух прошлого'}},
+     line:{who:'Дух прошлого', text:'Память — не склад, а чемодан. Берёшь с собой только то, что по руке.'}},
+    {dur:4.6,
+     cam:[-7.2,1.35,-154.6], look:[-11.4,1.1,-153.8],
+     actors:{'Дух прошлого':{walkTo:[-10.2,-153.4], speed:0.7, look:'Давина'},
+             'Давина':{look:'Дух прошлого'}},
+     line:{who:'Дух прошлого', text:'Восемьдесят четвёртый… Мы открыли лавку вдвоём: один термос на двоих и наивная мечта, что нас хватит надолго.'}},
     {dur:3.6, rev:'Дух прошлого',
-     actors:{'Дух прошлого':{look:'Кайто'}},
-     line:{who:'Давина', text:'Термос на двоих… сорок лет таких вечеров. И всё — вот здесь, под снегом?'}},
-    {dur:4.6, fx:'photo',
-     photo:{src:'assets/memories/mem_1988_arcade.jpg', zoom:1.09, pan:[1.2,-0.8]},
-     actors:{'Дух прошлого':{look:'Кайто'}},
-     line:{who:'Дух прошлого', text:'Аркаду поставили в 88-м — «игра про девочку, которая ищет дом».'}},
+     actors:{'Дух прошлого':{look:'Давина'},
+             'Давина':{look:'Дух прошлого', pose:'laugh'}},
+     line:{who:'Давина', text:'Термос на двоих… И сорок зим подряд вы наполняли его снова и снова?'}},
+    {dur:4.4, cam:[-6.8,1.3,-154.2], look:[-10.2,1.1,-153.4],
+     actors:{'Дух прошлого':{look:'Давина'},
+             'Давина':{look:'Дух прошлого'}},
+     line:{who:'Дух прошлого', text:'Аркаду поставили в восемьдесят восьмом. Игра про девочку, которая ищет дом. Куроганэ ворчал: «да кому это нужно», — а сам сел играть первой партией.'}},
     {dur:3.6, rev:'Дух прошлого',
-     actors:{'Дух прошлого':{look:'Кайто'}},
-     line:{who:'Давина', text:'Про девочку, которая ищет дом… Аркада названа моим именем. Он что — знал, что я приду?'}},
-    {dur:4.8, fx:'photo',
-     photo:{src:'assets/memories/mem_1992_shop.jpg', zoom:1.09, pan:[-1,-1]},
-     actors:{'Дух прошлого':{look:'Кайто'}},
-     line:{who:'Дух прошлого', text:'Никто не знал. Игры узнают раньше нас всех. Сорок Рождеств подряд лавка не спала до полуночи: пока играет музыка в аркаде — улица жива.'}},
+     actors:{'Дух прошлого':{look:'Давина'},
+             'Давина':{look:'Дух прошлого', pose:'headShake'}},
+     line:{who:'Давина', text:'Про девочку, которая ищет дом… И автомат назван моим именем. Он что — знал, что я приду?'}},
+    {dur:4.8,
+     cam:[-7.4,1.25,-154.4], look:[-10.2,1.1,-153.4],
+     actors:{'Дух прошлого':{look:'Давина'},
+             'Давина':{look:'Дух прошлого'}},
+     line:{who:'Дух прошлого', text:'Не знал никто. Но игры всегда узнают первыми. Сорок Рождеств подряд лавка не спала до полуночи: пока играет музыка — улица жива.'}},
     {dur:3.0, rev:'Дух прошлого',
-     actors:{'Дух прошлого':{look:'Кайто'}},
-     line:{who:'Давина', text:'А сейчас? Сейчас лавка спит?'}},
-    {dur:5.4, fx:'photo',
-     photo:{src:'assets/memories/mem_xmas_eve.jpg', zoom:1.12, pan:[0.8,0.6]},
-     actors:{'Дух прошлого':{fade:1, fadeTo:0.85, look:'Кайто'}},
-     line:{who:'Дух прошлого', text:'Он умер семь лет назад, в сочельник. А Куроганэ каждый вечер протирает экран аркады и молчит. Поднял цену игры с десяти йен до пятидесяти — «за электричество». Он думает, что держит лавку. Это лавка держит его.'}},
+     actors:{'Дух прошлого':{look:'Давина'},
+             'Давина':{look:'Дух прошлого'}},
+     line:{who:'Давина', text:'А сейчас? Она всё ещё не спит?'}},
+    {dur:5.4,
+     cam:[-6.9,1.3,-154.0], look:[-10.2,1.1,-153.4],
+     actors:{'Дух прошлого':{fade:1, fadeTo:0.85, look:'Давина'},
+             'Давина':{look:'Дух прошлого'}},
+     line:{who:'Дух прошлого', text:'Маруяма ушёл семь лет назад, в сочельник. А Куроганэ до сих пор каждый вечер протирает экран и молчит. Поднял цену игры с десяти йен до пятидесяти — «за электричество». Ему кажется, что это он держит лавку. На самом деле это лавка держит его.'}},
     {dur:3.8, rev:'Дух прошлого',
-     actors:{'Дух прошлого':{look:'Кайто'}},
-     line:{who:'Давина', text:'…Значит, он всё ещё любит. Просто у его любви — тариф за электричество.'}},
+     actors:{'Дух прошлого':{look:'Давина'},
+             'Давина':{look:'Дух прошлого'}},
+     line:{who:'Давина', text:'…Значит, он всё ещё любит. Просто у его любви теперь счётчик за электричество.'}},
     {dur:4.8, fx:'shimmer',
-     cam:[-7.4,1.25,-155.0], look:[-10.2,1.0,-155.6],
-     actors:{'Дух прошлого':{fade:0.85, fadeTo:0.0, look:'Кайто'}},
-     line:{who:'Дух прошлого', text:'Любовь всегда платит по счётчику, девочка с ушками. Иди: настоящее не любит ждать. Пусть вторая песнь найдёт тебя сама.'}},
+     cam:[-7.4,1.25,-154.0], look:[-10.2,1.0,-153.4],
+     actors:{'Дух прошлого':{fade:0.85, fadeTo:0.0, look:'Давина', pose:'wave'},
+             'Давина':{look:'Дух прошлого', pose:'bow'}},
+     line:{who:'Дух прошлого', text:'Любовь всегда платит по счётчику, милая. Иди — настоящее не любит ждать. А вторая песнь сама тебя найдёт.'}},
     {dur:4.8, fx:'bell',
      cam:[-1.0,1.45,-158.2], look:[-2.2,1.15,-161.4],
-     actors:{'Дух будущего':{fade:0.0, fadeTo:0.95}},
+     actors:{'Дух будущего':{fade:0.0, fadeTo:0.95, look:'Давина'},
+             'Давина':{look:'Дух будущего'}},
      line:{who:'Дух будущего', text:'…а я подожду на следующей странице. Я — Рождество будущего: на меня смотрят только те, кто уже решился.'}}
   ],
   onEnd(){
@@ -6335,28 +6576,36 @@ const SCN_SONG1_FINAL={
   }
 };
 const SCN_GHOST_FADE={
+  // v75: цели взгляда — на Давину (игрок-актёр); Давина отвечает с жестами.
   beats:[
     {dur:3.4, cam:[31.6,1.35,-185.4], look:[33.3,1.2,-186.7],
-     actors:{'Призрак Маруямы':{fade:0.55, fadeTo:0.45, look:'Кайто', pose:'nod'}},
-     line:{who:'Призрак Маруямы', text:'Сыграй, дорогое. Она ждала тебя — не меня.'}},
+     actors:{'Призрак Маруямы':{fade:0.55, fadeTo:0.45, look:'Давина', pose:'nod'},
+             'Давина':{look:'Призрак Маруямы'}},
+     line:{who:'Призрак Маруямы', text:'Сыграй, милая. Она ждала именно тебя — не меня.'}},
     {dur:3.4, rev:'Призрак Маруямы',
-     actors:{'Призрак Маруямы':{look:'Кайто'}},
-     line:{who:'Давина', text:'«Она» — это игра? Автомат у стены ждёт… меня?'}},
+     actors:{'Призрак Маруямы':{look:'Давина'},
+             'Давина':{look:'Призрак Маруямы', pose:'headShake'}},
+     line:{who:'Давина', text:'«Она» — это игра? Автомат у стены… ждёт меня?'}},
     {dur:4.4, cam:[32.3,1.2,-187.5], look:[33.3,1.15,-186.7], fx:'blip',
-     actors:{'Призрак Маруямы':{fade:0.45, fadeTo:0.32, look:'Кайто', pose:'point'}},
-     line:{who:'Призрак Маруямы', text:'В этом лавочном мире всё имеет привычки, Давина. Даже картриджи. Сорок лет — и все привычки стали обещаниями.'}},
+     actors:{'Призрак Маруямы':{fade:0.45, fadeTo:0.32, look:'Давина', pose:'point'},
+             'Давина':{look:'Призрак Маруямы'}},
+     line:{who:'Призрак Маруямы', text:'В этом мире всё имеет привычки, Давина. Даже картриджи. Сорок лет — и привычка становится обещанием.'}},
     {dur:3.4, rev:'Призрак Маруямы',
-     actors:{'Призрак Маруямы':{look:'Кайто'}},
-     line:{who:'Давина', text:'А у вас какая привычка? Кроме как появляться в телевизорах и пугать стримерш?'}},
+     actors:{'Призрак Маруямы':{look:'Давина'},
+             'Давина':{look:'Призрак Маруямы', pose:'laugh'}},
+     line:{who:'Давина', text:'А у вас какая привычка? Кроме как появляться в телевизоре и пугать стримерш?'}},
     {dur:5.0, cam:[33.6,1.5,-185.2], cam2:[33.9,1.42,-184.6],
      look:[33.3,1.2,-186.7], look2:[33.3,1.15,-186.7],
-     actors:{'Призрак Маруямы':{fade:0.32, fadeTo:0.16, look:'Кайто'}},
-     line:{who:'Призрак Маруямы', text:'Привычка оставаться. Свидетель входит в чужие двери одна — таково правило. Но запомни лицо Куроганэ, когда он думает, что на него не смотрят: это и есть ответ.'}},
+     actors:{'Призрак Маруямы':{fade:0.32, fadeTo:0.16, look:'Давина'},
+             'Давина':{look:'Призрак Маруямы'}},
+     line:{who:'Призрак Маруямы', text:'Привычка оставаться. Свидетель входит в чужие двери одна — таково правило. Но запомни лицо Куроганэ, когда он думает, что на него не смотрят. Это и есть ответ.'}},
     {dur:3.6, rev:'Призрак Маруямы',
-     actors:{'Призрак Маруямы':{look:'Кайто'}},
-     line:{who:'Давина', text:'Я запомню. …Маруяма-сан. А вас? Вас кто-нибудь запомнит?'}},
+     actors:{'Призрак Маруямы':{look:'Давина'},
+             'Давина':{look:'Призрак Маруямы', pose:'nod'}},
+     line:{who:'Давина', text:'Запомню. …Маруяма-сан. А вас? Кто-нибудь запомнит вас?'}},
     {dur:3.6, cam:[33.9,1.6,-184.2], look:[32.6,1.2,-187.2],
-     actors:{'Призрак Маруямы':{fade:0.16, fadeTo:0.0, pose:'bow'}},
+     actors:{'Призрак Маруямы':{fade:0.16, fadeTo:0.0, look:'Давина', pose:'bow'},
+             'Давина':{look:'Призрак Маруямы'}},
      line:{who:'Призрак Маруямы', text:'…а лавка ещё постоит. Снег идёт — значит, я рядом.'}}
   ],
   onEnd(){
@@ -6373,10 +6622,518 @@ const SCN_GHOST_FADE={
   }
 };
 
+// ---------- v76: ПЕСНЬ ВТОРАЯ — РОЖДЕСТВО НАСТОЯЩЕГО ----------
+// Полночь. Дух будущего уходит; приходит Дух Настоящего — громкий, тёплый,
+// с посохом-судзу. Глава: разнос тепла (12 душ) → дом Судзуки → студия
+// Масато → «на посту» → дети под полой и смерть Духа. Снег останавливается.
+const SCN_SONG2_START={
+  beats:[
+    {dur:4.2, fx:'bell',
+     cam:[-1.6,1.5,-154.6], look:[-2.2,1.2,-161.4],
+     actors:{'Дух будущего':{fade:0.95, fadeTo:0.0, look:'Давина'},
+             'Давина':{look:'Дух будущего'}},
+     line:{who:'Дух будущего', text:'…она решилась. Куроганэ уже на площади. Дальше без меня, Свидетель — посох держи наготове.'}},
+    {dur:4.6, fx:'burst', at:[-8.2,3.4,-156.5],
+     cam:[-2.8,1.6,-155.2], look:[-8.2,1.6,-156.5],
+     actors:{'Дух настоящего':{fade:0.0, fadeTo:1.0, look:'Давина'},
+             'Давина':{look:'Дух настоящего'}},
+     line:{who:'Дух настоящего', text:'Я — Рождество Настоящего! Живу один год — и умираю в полночь, как всякий приличный праздник! У меня тысяча братьев — во всех окнах, где горит свет!'}},
+    {dur:3.6, rev:'Дух настоящего',
+     actors:{'Дух настоящего':{look:'Давина'},
+             'Давина':{look:'Дух настоящего', pose:'headShake'}},
+     line:{who:'Давина', text:'Вы во столько раз выше меня, во сколько праздники больше будней. Это… посох? С колокольчиками?'}},
+    {dur:5.0, cam:[-3.0,1.5,-155.6], look:[-8.2,1.5,-156.5],
+     actors:{'Дух настоящего':{look:'Давина', pose:'point'},
+             'Давина':{look:'Дух настоящего'}},
+     line:{who:'Дух настоящего', text:'Это капельница тепла, девочка! Официантка со смены, таксист с пустой ночью, уборщица у витрин — я засекал их весь вечер: ДВЕНАДЦАТЬ душ мёрзнет. Подойди вплотную — посох звенит сам!'}},
+    {dur:3.8, cam:[-13.0,1.4,-156.0], look:[-10.5,1.25,-159.0],
+     actors:{'Куроганэ Эбису':{fade:0.0, fadeTo:1.0, look:'Давина'},
+             'Давина':{look:'Куроганэ Эбису'}},
+     line:{who:'Куроганэ Эбису', text:'Кто там разговаривает с ветром?.. Ладно. Ночь как ночь. Лавку закрыл — и то дело.'}},
+    {dur:4.6, cam:[-3.0,1.5,-155.6], look:[-8.2,1.5,-156.5],
+     actors:{'Дух настоящего':{look:'Куроганэ Эбису'},
+             'Куроганэ Эбису':{look:'Дух настоящего'}},
+     line:{who:'Дух настоящего', text:'Старик! Ты даёшь людям работу и зовёшь это благодеянием. Сегодня узнаешь, чем благодеяние отличается от тепла. Идём: город не будет ждать полночь.'}},
+    {dur:3.2, rev:'Дух настоящего',
+     actors:{'Давина':{look:'Дух настоящего', pose:'nod'}},
+     line:{who:'Давина', text:'Двенадцать душ, посох и один упрямый лавочник. Начинаем, дух-сан!'}}
+  ],
+  onEnd(){
+    const q=G.quest;
+    if(q.stage===8){
+      q.stage=9; q.heat={}; q.heatGot=0;
+      showQuestTalker('Дух будущего', false);
+      showQuestTalker('Дух настоящего', true);
+      moveStoryNPC('Куроганэ Эбису', -10.5, -159.0, true);
+      questToast('ПЕСНЬ ВТОРАЯ · РОЖДЕСТВО НАСТОЯЩЕГО', 5200);
+      setObj('Разнос тепла: подойдите вплотную к мёрзнущим горожанам (✦ 0/12) — посох звенит сам');
+      questToast('Посох тепла у вас! Дух укажет мёрзнущих — Мина, Юки, Кайто, Дзюн, Рё, Сора, Кэнджи, Рэй, Дайти, Мэй, Кейко, Томо', 7600);
+      G.marker.visible=false;
+    }
+  }
+};
+const SCN_SONG2_SUZUKI={
+  beats:[
+    {dur:4.4, fx:'bell',
+     cam:[-50.6,1.5,-62.0], look:[-52.0,1.25,-66.6],
+     actors:{'Котаро':{fade:0.0, fadeTo:1.0, look:'Куроганэ Эбису'},
+             'Хару':{fade:0.0, fadeTo:1.0, look:'Давина'},
+             'Юкиио':{fade:0.0, fadeTo:1.0, look:'Давина'},
+             'Куроганэ Эбису':{fade:1, fadeTo:0.95, look:'Котаро'},
+             'Давина':{look:'Котаро'}},
+     line:{who:'Котаро', text:'Куроганэ-сан?!.. И духи, и… Давина-сан? Простите квартиру — она крошечная, но сегодня тепло держится чудом.'}},
+    {dur:2.8, cam:[-50.6,1.5,-62.0], look:[-53.0,1.3,-66.8],
+     actors:{'Хару':{look:'Котаро'}},
+     line:{who:'Хару', text:'Котаро, не суетись. Гости — значит, чайник не в счёт.'}},
+    {dur:3.0, cam:[-50.8,1.35,-61.8], look:[-51.0,1.0,-66.4],
+     actors:{'Юкиио':{look:'Давина', pose:'laugh'}},
+     line:{who:'Юкиио', text:'Папа! Ты привёл ДУХА! Он выше холодильника!'}},
+    {dur:3.4, cam:[-49.4,1.6,-61.6], look:[-51.6,1.6,-67.0],
+     actors:{'Дух настоящего':{fade:1, fadeTo:0.9, look:'Юкиио', pose:'laugh'}},
+     line:{who:'Дух настоящего', text:'И высокий, и голодный, парень. Курицу можешь не делить — я сегодня ужинаю в ста домах разом!'}},
+    {dur:4.8, cam:[-51.2,1.4,-61.8], look:[-52.6,1.3,-66.9],
+     actors:{'Котаро':{look:'Куроганэ Эбису'}},
+     line:{who:'Котаро', text:'В прошлый вторник я возил Юкиио к машине. Раз в неделю — пятьдесят йен. Дядя поднял цену. Я не жалуюсь: лавка есть лавка, электричество дорогое…'}},
+    {dur:4.6, cam:[-50.8,1.2,-61.6], look:[-51.0,1.05,-66.4],
+     actors:{'Юкиио':{look:'Давина', pose:'reachUp'}},
+     line:{who:'Юкиио', text:'Я коплю! За два месяца — на три игры. Первую оставлю Ай: она никогда сама не доходит до второго уровня. А потом пройду до самого дна — папа говорит, там никто не бывал!'}},
+    {dur:3.4, rev:'Юкиио',
+     actors:{'Давина':{look:'Юкиио'}},
+     line:{who:'Давина', text:'А что если… один раз, в сочельник, машина решит, что игра бесплатная?'}},
+    {dur:3.2, cam:[-50.8,1.2,-61.6], look:[-51.0,1.05,-66.4],
+     actors:{'Юкиио':{look:'Давина', pose:'laugh'}},
+     line:{who:'Юкиио', text:'Машины так не решают. Но папа говорит: в сочельник решают все, кроме дяди.'}},
+    {dur:3.6, cam:[-53.6,1.45,-63.4], look:[-50.6,1.3,-67.0],
+     actors:{'Куроганэ Эбису':{look:'Дух настоящего', pose:'nod'}},
+     line:{who:'Куроганэ Эбису', text:'(шёпотом) Скажи правду. У него порок сердца, да? Он… выживет?'}},
+    {dur:5.0, cam:[-49.4,1.6,-61.6], look:[-51.6,1.6,-67.0],
+     actors:{'Дух настоящего':{look:'Куроганэ Эбису'}},
+     line:{who:'Дух настоящего', text:'Тени говорят «нет» — если всё останется как есть. Но тени — не приговор, старик. Вперёд: у нас осталась одна вечеринка и один переулок, куда ты боишься заглядывать.'}}
+  ],
+  onEnd(){
+    const q=G.quest;
+    if(q.stage===10){
+      q.stage=11;
+      moveStoryNPC('Куроганэ Эбису', -22.0, -140.5, true);
+      hideStoryNPC('Дух настоящего');
+      setObj('Двухзвёздная студия — переулок у Radio Kaikan (маркер укажет)');
+      G.marker.position.set(-20,1.7,-142); G.marker.userData.baseY=1.7; G.marker.visible=true;
+    }
+  }
+};
+const SCN_SONG2_STUDIO={
+  beats:[
+    {dur:3.8, fx:'blip',
+     cam:[-22.4,1.45,-139.6], look:[-20.0,1.25,-142.4],
+     actors:{'Масато':{fade:0.0, fadeTo:1.0, look:'Давина'},
+             'Давина':{look:'Масато'}},
+     line:{who:'Масато', text:'О, гости! Вечеринка «двух звёзд»: одна гирлянда — красная, и один кот, который считает себя хозяином.'}},
+    {dur:3.4, rev:'Масато',
+     actors:{'Масато':{look:'Давина'},
+             'Давина':{look:'Масато', pose:'headShake'}},
+     line:{who:'Давина', text:'Мы идём путём тепла — и по пути слышали про твоего гостя. Тот, что «зимует». Расскажешь?'}},
+    {dur:5.2, cam:[-22.4,1.45,-139.6], look:[-20.0,1.25,-142.4],
+     actors:{'Масато':{look:'Давина', pose:'laugh'}},
+     line:{who:'Масато', text:'Игра «да и нет»! Это человек? Да. Живёт в нашем квартале? Да. Старше меня? Да-а. Злой? Вот тут стоп: нет. Он просто зимует. Мы зовём его каждый год — а он каждый год считает, что это налог.'}},
+    {dur:3.2, rev:'Масато',
+     actors:{'Давина':{look:'Масато'}},
+     line:{who:'Давина', text:'А если бы он вошёл прямо сейчас?'}},
+    {dur:5.0, cam:[-22.4,1.45,-139.6], look:[-20.0,1.25,-142.4],
+     actors:{'Масато':{look:'Давина'}},
+     line:{who:'Масато', text:'Я бы подвинул стул. Кот подвинулся бы тоже. А вот торт пришлось бы делить честно — и я наконец увидел бы, как он ест. Спойлер: я не знаю, как он ест.'}},
+    {dur:4.8, cam:[-23.6,1.5,-140.8], look:[-21.4,1.25,-141.2],
+     actors:{'Куроганэ Эбису':{fade:1, fadeTo:0.9, look:'Давина'},
+             'Дух настоящего':{fade:0.0, fadeTo:0.85, look:'Куроганэ Эбису'}},
+     line:{who:'Дух настоящего', text:'Слышишь, старик? Тебя зовут. Каждый год — и ты каждый год мимо. Это и есть дверь: с той стороны её видно лучше.'}}
+  ],
+  onEnd(){
+    const q=G.quest;
+    if(q.stage===12){
+      q.stage=13;
+      moveStoryNPC('Куроганэ Эбису', 24.0, -197.5, true);
+      hideStoryNPC('Дух настоящего');
+      setObj('«Кто-то должен быть на посту» — у путей за виадуком (маркер)');
+      G.marker.position.set(26,1.7,-198); G.marker.userData.baseY=1.7; G.marker.visible=true;
+    }
+  }
+};
+const SCN_SONG2_POST={
+  beats:[
+    {dur:4.6, fx:'bell',
+     cam:[29.0,1.6,-195.0], look:[25.0,1.3,-197.6],
+     actors:{'Дух настоящего':{fade:0.0, fadeTo:0.9, look:'Куроганэ Эбису'},
+             'Куроганэ Эбису':{fade:1, fadeTo:0.95, look:'Давина'},
+             'Давина':{look:'Дух настоящего'}},
+     line:{who:'Дух настоящего', text:'Рождество держится на тех, о ком никто не спрашивает. На поездах, которые ходят в сочельник.'}},
+    {dur:4.8, cam:[29.4,1.6,-195.4], look:[25.0,1.3,-197.6],
+     actors:{'Дух настоящего':{look:'Давина'}},
+     line:{who:'Дух настоящего', text:'На сторожах, которые смеются тихо — чтобы не разбудить спящих. На уборщицах, которые моют витрины, чтобы утром город сиял и думал, что так и было.'}},
+    {dur:4.4, cam:[29.0,1.5,-195.0], look:[23.0,1.3,-198.4],
+     actors:{'Дух настоящего':{look:'Куроганэ Эбису'}},
+     line:{who:'Дух настоящего', text:'Запомни этих людей, Куроганэ. Ты даёшь работу одному из них и называешь это благодеянием.'}},
+    {dur:3.4, rev:'Дух настоящего',
+     actors:{'Куроганэ Эбису':{look:'Дух настоящего', pose:'headShake'}},
+     line:{who:'Куроганэ Эбису', text:'А ты посыпаешь их теплотой и называешь это справедливостью.'}},
+    {dur:3.6, cam:[29.4,1.6,-195.4], look:[25.0,1.3,-197.6],
+     actors:{'Дух настоящего':{look:'Куроганэ Эбису', pose:'laugh'}},
+     line:{who:'Дух настоящего', text:'Хорошо, что ты умеешь спорить, старик. Значит, ещё не всё отмерло.'}},
+    {dur:4.6, fx:'blip',
+     cam:[29.0,1.7,-194.6], look:[24.0,1.4,-198.8],
+     actors:{'Давина':{look:'Дух настоящего'}},
+     line:{who:'Рассказчик', text:'00:45. Гудок поезда уходит в туннель. Остался последний адрес этой ночи — переулок, куда лавочник двадцать лет не заглядывал.'}}
+  ],
+  onEnd(){
+    const q=G.quest;
+    if(q.stage===14){
+      q.stage=15;
+      moveStoryNPC('Куроганэ Эбису', 40.5, -194.0, true);
+      hideStoryNPC('Дух настоящего');
+      setObj('Переулок за лавкой — там, кого ты не хотел видеть (маркер)');
+      G.marker.position.set(41.5,1.7,-195); G.marker.userData.baseY=1.7; G.marker.visible=true;
+    }
+  }
+};
+const SCN_SONG2_CHILDREN={
+  beats:[
+    {dur:4.8, fx:'shimmer',
+     cam:[44.6,1.5,-191.6], look:[41.2,0.95,-195.9],
+     actors:{'Нужда':{fade:0.0, fadeTo:0.95, look:'Давина'},
+             'Невежество':{fade:0.0, fadeTo:0.9, look:'Куроганэ Эбису'},
+             'Дух настоящего':{fade:0.0, fadeTo:0.8, look:'Куроганэ Эбису'},
+             'Куроганэ Эбису':{fade:1, fadeTo:0.9, look:'Нужда'},
+             'Давина':{look:'Нужда'}},
+     line:{who:'Дух настоящего', text:'Это Нужда и Невежество. Они есть в каждом городе, который решил, что «в порядке» — это по документам.'}},
+    {dur:4.4, cam:[44.6,1.5,-191.6], look:[42.4,1.4,-194.6],
+     actors:{'Дух настоящего':{look:'Куроганэ Эбису'}},
+     line:{who:'Дух настоящего', text:'Куроганэ. Ты сказал волонтёрам: «если приюты работают — всё в порядке». Вот они. Работа приютов.'}},
+    {dur:3.0, rev:'Дух настоящего',
+     actors:{'Куроганэ Эбису':{look:'Дух настоящего', pose:'headShake'}},
+     line:{who:'Куроганэ Эбису', text:'Я… я не знал. Я думал…'}},
+    {dur:5.2, cam:[44.6,1.5,-191.6], look:[42.4,1.4,-194.6],
+     actors:{'Дух настоящего':{look:'Куроганэ Эбису'}},
+     line:{who:'Дух настоящего', text:'Ты не знал, потому что не заглядывал в переулки. Посох сегодня согрел двенадцать. Их согреть нельзя — их можно только УВИДЕТЬ. С этого начинается любая работа: сначала увидеть.'}},
+    {dur:3.2, rev:'Дух настоящего',
+     actors:{'Давина':{look:'Дух настоящего'}},
+     line:{who:'Давина', text:'Дух… тебе хуже. Я вижу.'}},
+    {dur:5.6, cam:[44.0,1.35,-192.2], look:[42.6,1.3,-194.4],
+     actors:{'Дух настоящего':{fade:0.8, fadeTo:0.0, look:'Куроганэ Эбису', pose:'nod'}},
+     line:{who:'Дух настоящего', text:'Конечно. Полночь настаёт для всех — даже для праздников. Последние слова Рождества Настоящего: он не был злым праздником. Он хотел быть добрым до конца — вот и всё. Спи, Куроганэ. Следующий придёт без звонка.'}},
+    {dur:4.6, fx:'bell',
+     cam:[43.2,1.6,-192.6], look:[40.8,1.15,-194.4],
+     actors:{'Куроганэ Эбису':{look:'Давина'},
+             'Давина':{look:'Куроганэ Эбису'}},
+     line:{who:'Рассказчик', text:'Снег над Акихабарой остановился. Впервые за эту ночь городу стало по-настоящему тихо.'}}
+  ],
+  onEnd(){
+    const q=G.quest;
+    if(q.stage===16){
+      q.stage=17;
+      setWorldState('future');
+      showQuestTalker('Дух настоящего', false);
+      moveStoryNPC('Куроганэ Эбису', -15.0, -99.0, true);
+      questToast('ПЕСНЬ ВТОРАЯ ЗАВЕРШЕНА · Снег остановился. Город просыпается в сером утре…', 7000);
+      setObj('Рождество Будущего молчит. Выслушай утро 25 декабря — очередь у витрины');
+      G.marker.position.set(-13.5,1.7,-97.5); G.marker.userData.baseY=1.7; G.marker.visible=true;
+    }
+  }
+};
+
+// ---------- v76: ПЕСНЬ ТРЕТЬЯ — РОЖДЕСТВО БУДУЩЕГО ----------
+// Серое утро 25 декабря: снега нет, HUD скрыт, Дух Будущего молчит всю песнь.
+// Очередь-сплетни → скупка Тобио → пустой стул → пустырь с оградой → могила.
+const SCN_SONG3_QUEUE={
+  beats:[
+    {dur:4.6,
+     cam:[-11.0,1.5,-94.6], look:[-14.0,1.25,-97.4],
+     actors:{'Клерк у кофе':{fade:0.0, fadeTo:1.0, look:'Второй клерк'},
+             'Второй клерк':{fade:0.0, fadeTo:1.0, look:'Клерк у кофе'},
+             'Куроганэ Эбису':{fade:0.0, fadeTo:0.9, look:'Клерк у кофе'},
+             'Давина':{look:'Клерк у кофе'}},
+     line:{who:'Клерк у кофе', text:'Ты слышал? Старик из переулка умер. Ночью. Один. В лавке — прямо у машины.'}},
+    {dur:3.8, cam:[-11.4,1.5,-95.0], look:[-13.4,1.25,-98.2],
+     actors:{'Второй клерк':{look:'Клерк у кофе'}},
+     line:{who:'Второй клерк', text:'Который из переулка? А, этот… Я думал, он ещё год назад умер — просто не уведомили.'}},
+    {dur:4.4, cam:[-11.0,1.5,-94.6], look:[-14.0,1.25,-97.4],
+     actors:{'Клерк у кофе':{look:'Второй клерк'}},
+     line:{who:'Клерк у кофе', text:'Похороны, говорят, за счёт фирмы. Если придут хотя бы трое. Обед — если двое. А если придёт один… то один и обед.'}},
+    {dur:4.2, cam:[-11.4,1.5,-95.0], look:[-13.4,1.25,-98.2],
+     actors:{'Второй клерк':{look:'Клерк у кофе'}},
+     line:{who:'Второй клерк', text:'Смех смехом, а лавку жалко. Там машина была — «Полярная звезда», как её… Куда её теперь?'}},
+    {dur:4.6, cam:[-16.6,1.5,-96.4], look:[-15.0,1.3,-99.0],
+     actors:{'Куроганэ Эбису':{look:'Давина'}},
+     line:{who:'Рассказчик', text:'Куроганэ стоит в очереди и смотрит на свои руки. Дух Будущего молчит — он не скажет ни слова за всю песнь. И Свидетель молчит: впервые она не может ничего сделать.'}}
+  ],
+  onEnd(){
+    const q=G.quest;
+    if(q.stage===18){
+      q.stage=19;
+      moveStoryNPC('Куроганэ Эбису', 30.6, -181.4, true);
+      muteStoryNPC('Куроганэ Эбису');
+      setObj('Скупка «Вторая жизнь» — вещи лавки выносят к стене (маркер)');
+      G.marker.position.set(33,1.7,-181); G.marker.userData.baseY=1.7; G.marker.visible=true;
+    }
+  }
+};
+const SCN_SONG3_PAWN={
+  beats:[
+    {dur:4.6, fx:'blip',
+     cam:[35.6,1.5,-178.0], look:[32.4,1.25,-181.2],
+     actors:{'Продавец':{fade:0.0, fadeTo:1.0, look:'Тобио'},
+             'Тобио':{fade:0.0, fadeTo:1.0, look:'Продавец'},
+             'Куроганэ Эбису':{fade:0.0, fadeTo:0.9, look:'Продавец'},
+             'Давина':{look:'Продавец'}},
+     line:{who:'Продавец', text:'Табличка «Маруяма и Куроганэ» — латунь. Сдадим на металл? Ретро дороже: «вывеска с семидесятого» звучит красиво.'}},
+    {dur:5.0, cam:[35.6,1.5,-178.0], look:[33.6,1.25,-181.4],
+     actors:{'Тобио':{look:'Продавец', pose:'laugh'}},
+     line:{who:'Тобио', text:'(смеётся беззвучно) Скидку дам за стул. Маленький, детский, у машины стоял. На него в пять лет сидели — потёртости родные. Потёртости дороже мебели.'}},
+    {dur:3.6, cam:[31.0,1.45,-179.0], look:[30.6,1.3,-181.4],
+     actors:{'Куроганэ Эбису':{look:'Тобио', pose:'reachUp'}},
+     line:{who:'Куроганэ Эбису', text:'Дух! Это я? Скажи мне, что это не я! Хоть слово! Почему ты молчишь?!'}},
+    {dur:4.6, rev:'Куроганэ Эбису',
+     actors:{'Давина':{look:'Куроганэ Эбису'}},
+     line:{who:'Давина', text:'Он молчит, потому что… я тоже не знаю, что сказать. Смотри на стул. Смотри на стул Юкиио.'}},
+    {dur:4.2, cam:[35.6,1.4,-178.4], look:[32.8,1.0,-181.5],
+     actors:{'Тобио':{look:'Давина'}},
+     line:{who:'Рассказчик', text:'Боль этой улицы — не в распродаже. В маленьком стуле у машины, на котором в пять лет сидели.'}}
+  ],
+  onEnd(){
+    const q=G.quest;
+    if(q.stage===20){
+      q.stage=21;
+      moveStoryNPC('Куроганэ Эбису', -51.8, -65.2, true);
+      muteStoryNPC('Куроганэ Эбису');
+      setObj('Квартира Судзуки — коробки, тишина и пустой стул (маркер)');
+      G.marker.position.set(-52,1.7,-66); G.marker.userData.baseY=1.7; G.marker.visible=true;
+    }
+  }
+};
+const SCN_SONG3_CHAIR={
+  beats:[
+    {dur:4.6,
+     cam:[-50.6,1.5,-62.0], look:[-52.0,1.25,-66.6],
+     actors:{'Котаро':{fade:0.0, fadeTo:1.0, look:'Давина'},
+             'Хару':{fade:0.0, fadeTo:1.0, look:'Котаро'},
+             'Куроганэ Эбису':{fade:0.0, fadeTo:0.85, look:'Котаро'},
+             'Давина':{look:'Котаро'}},
+     line:{who:'Котаро', text:'Духи… и Давина-сан. Вы были у машины?.. Не приходите завтра туда. Завтра её выносят.'}},
+    {dur:3.2, cam:[-50.6,1.5,-62.0], look:[-53.0,1.3,-66.8],
+     actors:{'Хару':{look:'Котаро'}},
+     line:{who:'Хару', text:'Не вставай, Котаро. Ешь. Он бы наругался за остывшую еду — и сам бы всех накормил.'}},
+    {dur:5.4, cam:[-51.2,1.4,-61.8], look:[-52.6,1.3,-66.9],
+     actors:{'Котаро':{look:'Куроганэ Эбису'}},
+     line:{who:'Котаро', text:'В прошлый вторник он играл у меня в кармане монеткой. Дрожал в пальцах и считал вслух, по-своему: «один, два, много». Я сказал: в субботу поведу тебя к машине. Он ответил: «до субботы — три сна». (пауза) Сегодня первый день, когда некого вести.'}},
+    {dur:2.8, cam:[-50.6,1.5,-62.0], look:[-53.0,1.3,-66.8],
+     actors:{'Хару':{look:'Котаро'}},
+     line:{who:'Хару', text:'Котаро. Не здесь. Не при гостях.'}},
+    {dur:3.8, cam:[-51.2,1.4,-61.8], look:[-52.6,1.3,-66.9],
+     actors:{'Котаро':{look:'Хару'}},
+     line:{who:'Котаро', text:'При каких гостях, Хару? При Духах. Кто ещё теперь придёт к нам — разве что Духи.'}},
+    {dur:5.0, cam:[-53.8,1.35,-63.6], look:[-51.3,0.55,-66.3],
+     actors:{'Куроганэ Эбису':{look:'Давина'}},
+     line:{who:'Рассказчик', text:'Куроганэ стоит у пустого стула. Он не плачет — он занят новым делом: запоминает комнату. Свидетель не может изменить увиденное. Свидетель может только запомнить — чтобы потом сказать.'}}
+  ],
+  onEnd(){
+    const q=G.quest;
+    if(q.stage===22){
+      q.stage=23;
+      moveStoryNPC('Куроганэ Эбису', 41.5, -192.5, true);
+      muteStoryNPC('Куроганэ Эбису');
+      setObj('Ограда на месте переулка (маркер)');
+      G.marker.position.set(42,1.7,-193); G.marker.userData.baseY=1.7; G.marker.visible=true;
+    }
+  }
+};
+const SCN_SONG3_LOT={
+  beats:[
+    {dur:5.0,
+     cam:[44.8,1.7,-190.0], look:[42.0,1.35,-193.0],
+     actors:{'Куроганэ Эбису':{fade:1, fadeTo:0.95, look:'Давина'},
+             'Давина':{look:'Куроганэ Эбису'}},
+     line:{who:'Рассказчик', text:'Переулка нет. Ограда: «ЗДЕСЬ БУДЕТ 24-ЭТАЖНЫЙ ТОРГОВЫЙ ЦЕНТР „СИНСЭЙ“ — ОТКРЫТИЕ В СЕНТЯБРЕ». Один кран. Один ветер. Распечатка шелестит: «концепция: впечатления вместо лавок».'}},
+    {dur:4.4, cam:[43.2,1.5,-191.4], look:[41.5,1.3,-192.5],
+     actors:{'Куроганэ Эбису':{look:'Давина', pose:'reachUp'}},
+     line:{who:'Куроганэ Эбису', text:'Здесь была дверь. Здесь была МОЯ дверь. Дух, где мои стены?! Где моя машина?!'}},
+    {dur:3.6, rev:'Куроганэ Эбису',
+     actors:{'Давина':{look:'Куроганэ Эбису'}},
+     line:{who:'Давина', text:'Куроганэ-сан… ограда отвечает. Сентябрь. Открытие в сентябре.'}},
+    {dur:4.4, cam:[44.8,1.7,-190.0], look:[42.0,1.35,-193.0],
+     actors:{'Давина':{look:'Куроганэ Эбису'}},
+     line:{who:'Рассказчик', text:'Дух Будущего молча указывает на восток — туда, где среди домов темнеют деревья кладбищенского сада.'}}
+  ],
+  onEnd(){
+    const q=G.quest;
+    if(q.stage===24){
+      q.stage=25;
+      moveStoryNPC('Куроганэ Эбису', -151.6, -95.0, true);
+      muteStoryNPC('Куроганэ Эбису');
+      setObj('Кладбищенский сад — далеко на западе, среди деревьев (маркер)');
+      G.marker.position.set(-152,1.9,-96.5); G.marker.userData.baseY=1.9; G.marker.visible=true;
+    }
+  }
+};
+const SCN_SONG3_GRAVE={
+  beats:[
+    {dur:5.4,
+     cam:[-150.0,1.6,-93.2], look:[-152.2,1.1,-96.8],
+     actors:{'Куроганэ Эбису':{fade:0.0, fadeTo:0.9, look:'Давина'},
+             'Давина':{look:'Куроганэ Эбису'}},
+     line:{who:'Рассказчик', text:'Дальний ряд. К нему ничья нога не сходила — снег бы это показал. Но снега нет. На неброском камне: «КУРОГАНЭ ЭБИСУ. 1959–2033».'}},
+    {dur:5.0, rev:'Куроганэ Эбису',
+     actors:{'Давина':{look:'Куроганэ Эбису'}},
+     line:{who:'Давина', text:'Дух. Пожалуйста. Скажи, что это не обязательно. Я буду Свидетелем сколько нужно — хоть год, хоть всю эту историю заново! Только скажи, что ещё можно…'}},
+    {dur:5.0, cam:[-150.4,1.6,-93.6], look:[-151.6,1.2,-95.0],
+     actors:{'Давина':{look:'Куроганэ Эбису'}},
+     line:{who:'Давина', text:'Молчишь. Хорошо. Тогда скажу я. Куроганэ: всё ещё можно переделать. Ты видел стул. Ты видел переулок. Тени говорят «нет» — но тени не приказы.'}},
+    {dur:5.4, cam:[-149.8,1.5,-94.0], look:[-151.6,1.05,-95.4],
+     actors:{'Куроганэ Эбису':{look:'Давина', pose:'reachUp'}},
+     line:{who:'Куроганэ Эбису', text:'Я не тот человек, каким был! Я НЕ БУДУ им! Почему ты показываешь это, если не даёшь шанса?! Клянусь — Рождество будет жить в моём сердце! Я выучу любой урок — только не отбирай время! Дай мне время!'}},
+    {dur:5.0, fx:'shimmer',
+     cam:[-150.6,1.9,-93.0], look:[-152.0,1.3,-96.6],
+     actors:{'Куроганэ Эбису':{fade:0.9, fadeTo:0.0, pose:'bow'},
+             'Давина':{look:'Куроганэ Эбису'}},
+     line:{who:'Рассказчик', text:'Рассвет. Накидка обрывается пустотой — Куроганэ просыпается в своей постели. Двадцать пятое декабря, утро. Снег над городом пошёл снова.'}}
+  ],
+  onEnd(){
+    const q=G.quest;
+    if(q.stage===26){
+      q.stage=27;
+      setWorldState('final');
+      showQuestTalker('Куроганэ Эбису', true);   // в финале он снова говорит
+      questToast('ПЕСНЬ ТРЕТЬЯ ЗАВЕРШЕНА · 25 декабря, утро. Город просыпается по-настоящему…', 7000);
+      setObj('«Конец истории»: лавка Маруямы и Куроганэ — утро начинается (маркер)');
+      G.marker.position.set(34,1.7,-182); G.marker.userData.baseY=1.7; G.marker.visible=true;
+    }
+  }
+};
+// ---------- v76: ПЕСНЬ ЧЕТВЁРТАЯ — КОНЕЦ ИСТОРИИ И ЭПИЛОГ ----------
+const SCN_SONG4_MORNING={
+  beats:[
+    {dur:4.4, fx:'bell',
+     cam:[31.4,1.5,-177.6], look:[34.0,1.25,-181.2],
+     actors:{'Куроганэ Эбису':{fade:0.0, fadeTo:1.0, look:'Давина', pose:'laugh'},
+             'Давина':{look:'Куроганэ Эбису'}},
+     line:{who:'Куроганэ Эбису', text:'Я не знаю, что со мной — смешно, и всё! Мальчик! Курьер из «Кентакки»! У них есть гигантский рождественский торт — тот, с клубникой по кругу?'}},
+    {dur:2.8, cam:[31.4,1.5,-177.6], look:[33.0,1.05,-180.6],
+     actors:{'Курьер':{fade:0.0, fadeTo:1.0, look:'Куроганэ Эбису'}},
+     line:{who:'Курьер', text:'Есть, дядя! Но он как наша телега!'}},
+    {dur:4.8, cam:[31.4,1.5,-177.6], look:[34.0,1.25,-181.2],
+     actors:{'Куроганэ Эбису':{look:'Курьер'}},
+     line:{who:'Куроганэ Эбису', text:'Мне его. И бочку курицы. Адрес — дом Судзуки, имя не говори. Скажи: «поздравление от человека, который вернул долг». И вот тебе за бег: не береги, потрать!'}},
+    {dur:3.4, cam:[31.0,1.45,-177.2], look:[35.6,1.3,-180.6],
+     actors:{'Котаро':{fade:0.0, fadeTo:1.0, look:'Куроганэ Эбису'}},
+     line:{who:'Котаро', text:'Куроганэ-сан… я по графику. Со страху за вчерашнее…'}},
+    {dur:5.6, cam:[31.4,1.5,-177.6], look:[34.0,1.25,-181.2],
+     actors:{'Куроганэ Эбису':{look:'Котаро', pose:'laugh'}},
+     line:{who:'Куроганэ Эбису', text:'Котаро. Я повышаю тебе жалованье. И — опоздаешь на Рождество, увол… Шучу, Котаро. Шучу. Врач по сердцам — Юкиио. Оплата с меня, с сегодня. И табличку у машины: «Машина открыта для Юкиио. Всегда».'}},
+    {dur:3.4, cam:[31.0,1.45,-177.2], look:[35.6,1.3,-180.6],
+     actors:{'Котаро':{look:'Куроганэ Эбису'}},
+     line:{who:'Котаро', text:'Куроганэ-сан… с вас завтрак. У меня руки дрожат — я не смогу винтить.'}},
+    {dur:4.4, cam:[31.4,1.5,-177.6], look:[34.0,1.25,-181.2],
+     actors:{'Куроганэ Эбису':{look:'Котаро', pose:'nod'}},
+     line:{who:'Куроганэ Эбису', text:'Винтить будешь. Только не сегодня. Сегодня — стол на четверых, и торт уже везут. Идём, Котаро: у нас есть Рождество, и у него есть адрес.'}}
+  ],
+  onEnd(){
+    const q=G.quest;
+    if(q.stage===28){
+      q.stage=29;
+      moveStoryNPC('Куроганэ Эбису', -22.0, -140.5, true);
+      setObj('«К двухзвёздным» — студия Масато, день (маркер)');
+      G.marker.position.set(-20,1.7,-142); G.marker.userData.baseY=1.7; G.marker.visible=true;
+    }
+  }
+};
+const SCN_SONG4_STUDIO={
+  beats:[
+    {dur:4.4,
+     cam:[-22.6,1.5,-139.4], look:[-20.2,1.3,-142.2],
+     actors:{'Куроганэ Эбису':{fade:0.0, fadeTo:1.0, look:'Масато'},
+             'Масато':{fade:0.0, fadeTo:1.0, look:'Куроганэ Эбису'},
+             'Давина':{look:'Куроганэ Эбису'}},
+     line:{who:'Куроганэ Эбису', text:'Масато. Твой дядя здесь. То есть — твой дядя ПРИШЁЛ. На вечер. Спроси у кота, пусть подтвердит: дядя пришёл.'}},
+    {dur:4.0, cam:[-22.6,1.5,-139.4], look:[-19.8,1.25,-142.4],
+     actors:{'Масато':{look:'Куроганэ Эбису', pose:'laugh'}},
+     line:{who:'Масато', text:'Дядя Эбису?!.. Он спросит: «на вечер — это на сколько вечеров?» — и я отвечу: «НА ВСЕ!»'}},
+    {dur:6.0, cam:[-22.6,1.5,-139.4], look:[-20.2,1.3,-142.2],
+     actors:{'Куроганэ Эбису':{look:'Масато', pose:'nod'}},
+     line:{who:'Куроганэ Эбису', text:'Постой. Прежде чем открыть… Масато. Твоя мать привела меня за руку из школы: «дом — это человек, который прибегает». Я тридцать лет открывал двери ключом и не понимал, почему никто не прибегает. Ты прибегал каждый год. Спасибо, что не перестал. Теперь открывай: я у тебя впервые не как налог.'}},
+    {dur:3.4, rev:'Куроганэ Эбису',
+     actors:{'Давина':{look:'Масато', pose:'laugh'}},
+     line:{who:'Давина', text:'Игра «да и нет»? Спойлер: дядя проиграет. С удовольствием.'}},
+    {dur:4.8, fx:'blip',
+     cam:[-22.2,1.55,-139.0], look:[-20.0,1.3,-142.0],
+     actors:{'Масато':{look:'Куроганэ Эбису'}},
+     line:{who:'Рассказчик', text:'Кот уснул у Куроганэ на коленях — «он у нас никому не даётся, а тут отнёсся как к мебели». Чат-оверлей Давина так и не включила: история уже её, не стримерская.'}}
+  ],
+  onEnd(){
+    const q=G.quest;
+    if(q.stage===30){
+      q.stage=31;
+      moveStoryNPC('Куроганэ Эбису', 34.6, -181.0, true);
+      setObj('«Лавка открывается» — вечером, у восточного крыла станции (маркер)');
+      G.marker.position.set(34,1.7,-182); G.marker.userData.baseY=1.7; G.marker.visible=true;
+    }
+  }
+};
+const SCN_SONG4_FINALE={
+  beats:[
+    {dur:4.8, fx:'bell',
+     cam:[31.6,1.6,-177.4], look:[34.2,1.3,-181.4],
+     actors:{'Юкиио':{fade:0.0, fadeTo:1.0, look:'Куроганэ Эбису'},
+             'Куроганэ Эбису':{fade:0.0, fadeTo:1.0, look:'Юкиио'},
+             'Давина':{look:'Юкиио'}},
+     line:{who:'Рассказчик', text:'Вечером лавка открыта настежь — первая вечерняя гирлянда за семь лет. Стол, семья Судзуки, Масато с котом, колядовщики у двери.'}},
+    {dur:3.8, cam:[31.2,1.3,-177.6], look:[33.0,1.05,-180.8],
+     actors:{'Юкиио':{look:'Куроганэ Эбису', pose:'reachUp'}},
+     line:{who:'Юкиио', text:'Дядя Куроганэ! Папа сказал — вы мою табличку сделали! А можно… можно я попробую дно?'}},
+    {dur:4.6, cam:[31.6,1.5,-177.4], look:[34.2,1.25,-181.2],
+     actors:{'Куроганэ Эбису':{look:'Юкиио', pose:'nod'}},
+     line:{who:'Куроганэ Эбису', text:'Дно машины — как дно реки, Юкиио: у него есть камни. Проходи. Садись. Играй. Ты — единственный человек в квартале, у которого в моей лавке нет счётчика.'}},
+    {dur:3.4, cam:[31.0,1.45,-177.2], look:[35.8,1.3,-180.6],
+     actors:{'Котаро':{fade:0.0, fadeTo:1.0, look:'Куроганэ Эбису'}},
+     line:{who:'Котаро', text:'Куроганэ-сан, я… я всю жизнь думал, вы денег больше людей любите.'}},
+    {dur:5.6, cam:[31.6,1.5,-177.4], look:[34.2,1.25,-181.2],
+     actors:{'Куроганэ Эбису':{look:'Котаро'}},
+     line:{who:'Куроганэ Эбису', text:'Я и любил, Котаро. Одного человека — Маруяму. Потом он умер, и я стал считать, чтобы не помнить. Плохой счётчик вышел. Присядь: чай остывает, а у меня — ты только посмотри — весь квартал за одним столом.'}},
+    {dur:4.2, fx:'blip',
+     cam:[31.6,1.7,-177.0], look:[34.0,1.5,-181.6],
+     actors:{'Давина':{look:'Куроганэ Эбису'}},
+     line:{who:'Рассказчик', text:'ЭЛТ в витрине включается сам. Помехи на экране — ТЁПЛЫЕ, не жуткие. Все, кто помнит Маруяму, понимают: он смотрит.'}},
+    {dur:5.4, cam:[31.6,1.5,-177.4], look:[34.2,1.3,-181.4],
+     actors:{'Куроганэ Эбису':{look:'Давина', pose:'nod'}},
+     line:{who:'Куроганэ Эбису', text:'Куро. То есть… Дзёубэй. Спасибо за три духа. И за Свидетеля. Я свёрну свою цепь обратно: звено за звеном — но теперь каждый жетон — на стол детям.'}},
+    {dur:5.6, fx:'burst', at:[34.0,2.6,-181.4],
+     cam:[31.4,1.6,-177.2], look:[33.6,1.3,-181.2],
+     actors:{'Давина':{look:'Куроганэ Эбису'}},
+     line:{who:'Голоса из снега', text:'Свидетель получила свою награду: искру. Она светит не ярко. Но в тёмных переулках разных миров её хватает. До встречи, Давина. Легенды выбирают свои имена сами.'}},
+    {dur:6.0, fx:'bell',
+     cam:[30.0,2.2,-176.0], look:[34.4,1.6,-182.0],
+     actors:{'Давина':{look:'Куроганэ Эбису', pose:'bow'}},
+     line:{who:'Рассказчик', text:'И всегда после этого говорили: никто в Акихабаре не умел праздновать Рождество лучше Куроганэ Эбису. Пусть это будет правдой и о нас — если сердца не остынут. Счастливого Рождества. Каждого.'}}
+  ],
+  onEnd(){
+    const q=G.quest;
+    if(q.stage===32){
+      q.stage=33;
+      showQuestTalker('Куроганэ Эбису', true);
+      spawnWitnessSpark();
+      questToast('ПЕСНЬ ЧЕТВЁРТАЯ ЗАВЕРШЕНА · Рождественская история рассказана', 7000);
+      setObj('Эпилог: подберите Искру Свидетеля — она падает у лавки');
+      G.marker.position.set(36,2.0,-179.5);
+      G.marker.userData.baseY=2.0; G.marker.visible=true;
+    }
+  }
+};
+
 // ---------- старт/пауза ----------
 function startGame(){
+  // v77: если были открыты настройки звука — вернуть главное окно меню
+  const sp=document.getElementById('setPanel');
+  if(sp) sp.style.display='none';
+  const bx=document.querySelector('#overlay .box');
+  if(bx) bx.style.display='block';
   document.getElementById('overlay').style.display='none';
   document.getElementById('hint').style.display='block';
+  G._started=true;   // v76: состояние мира знает, стартовала ли игра (hint после future)
   document.body.requestPointerLock && document.body.requestPointerLock();
   if(window.DQ_SFX){ DQ_SFX.ensure(); DQ_SFX.resume(); }
   const b=document.getElementById('banner');
@@ -6394,6 +7151,58 @@ document.addEventListener('pointerlockchange', ()=>{
   }
 });
 document.getElementById('overlay').addEventListener('click', startGame);
+
+// ---------- v77: СТАРТОВОЕ МЕНЮ С ОБЛОЖКОЙ + НАСТРОЙКИ ЗВУКА ----------
+(function menuInit(){
+  const ov=document.getElementById('overlay');
+  const box=ov.querySelector('.box');
+  const panel=document.getElementById('setPanel');
+  // обложка меню встроена в сборку (base64); сверху тёмный градиент —
+  // чтобы заголовок и кнопки читались на любом кадре
+  const COVER_B64='/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAoHCAkIBgoJCAkMCwoMDxoRDw4ODx8WGBMaJSEnJiQhJCMpLjsyKSw4LCMkM0Y0OD0/QkNCKDFITUhATTtBQj//2wBDAQsMDA8NDx4RER4/KiQqPz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz//wgARCAHrA8ADASIAAhEBAxEB/8QAGwAAAQUBAQAAAAAAAAAAAAAABAABAgMFBgf/xAAaAQADAQEBAQAAAAAAAAAAAAAAAQIDBAUG/9oADAMBAAIQAxAAAAHmHT0kkgnTfQnUWKWBrTYqULHYAZVXLFWkC5a2q5AkJxBJ2BdHzvSaZ9INcPpjyu1i9Jyexqi6OZfNy2Vq5bbJ1pyEWV1DrToTJ0CSQJSiCSdjJ0DIl0Cp0xk6Bk6Bk6Bk6Bk6Bk6BiB3AsO6lCSdjJIEz2A54B4WDkUBRZEpE4zBGZB0GfNoSyREmGxvpTz5xnLpshNpSi7IkPoTTJ7Zut5xCSdAzOga98/O76JNpGEnas73Z2rabqQsDNCAmM4gknBJ9EAKSxE6ixDAPYYpXJ3TK6ipAHOq5AF0oiEhOIkkgXS8309xv0Xj6Y8nsY/S8vsGhFwefK5unm3iyS05ZqCBk6YydAk7Ak7Ak6Bk6BO1iKnSYmdAydAydAydAydAyupBJ2BJIEkgSSBiKEFpwJ4TpvoCksUgKw7KprTTpmeMSNLujbQ51aZxVZ04zl1uyY5EjU3T2zo03QQjKIpJWJxnDLipGUdYp5uoobRYLSjpmQzmCppupCwI4EZUZRE7s4KcHCVBA6dZgZoRsPy401HCOojbVa1SJoUIEeq5AUZwcukgfqOX6y894S8TTPluh5/f5fX2crXArDls3SzbzSSvmSSBJJiSQJJwZOgZOgZOgZOgZOgZOgZOgZOgZOgZJAQOkCSQkkgSSBJIEzoLdMLrY1x6utom+LvshpkHC+9F1ZI7M8QsSWTRfQ50XaSvNkzyRJrOHa7XTopugZOwQjOyR6IUTQvRA9Opwuhw9qXzYpQu04UJwvMhpRZfSSMFoJwIio6QYVuzgnZwkOSMnWaGYHS5uoFy9HPnHYm0a9oJ1yoWRZlW12oBhOBLpIJdhyHY3nuAHAXnyvRc9vcvr7mWfl1z89mamfpFasV81asTK1YwQdIEkgSSBJISScbJ0DJ0JM6Bk5k0JHpuai0zrXNkkJJIEkgSSBJIGToGTuMvruS63LfQHIGmuXqthrjEqMHM6k6rNEMGRdSaC50Z12q8ycbIcyRyiibIzVJ0gZPWi7PHPkB6dFQw9PJ05MPb57aHij3Vbxg16mnplgwsrGTTdSFgJwIi4TiEknBOzhMUoVOBghYdOCaBydOnj7LzXJHxC6cNqNBFmVbXaIGLQJtaDhLruR1tcOwBw6t+WPTc10fB9BsZmjm1zc4MSJcTeK055JkD1WwANpRB0kJJIaSQJJCSSBJIERQRN6OiRoed2VYPSwg5XK6LnO7nikujBJIGdIEkgSSYmdA1kbFRHVcp1OW+nRfRL5Zpw1xcG0IWjbXYPNE1cpF9ZRTGecZvMsrslWkTiUXOM1SjHPQdUFoBj9jyPWwiWrqihdLF0AyNnn9dgLJ9ZwZRpvMquyphVN1QTBOCEVMnSbwkkk6JHCQxQqcCxCx9HnG5/Pvs2SqzoIe6dzz2vhH75K2i8M6MotJLSFnaNRLYMLyAu3cfcx9I7K1cmssgMwTXkST3gkkDs7NCM6EykwI0JDKEdAzpCSSBJIEkgL7PkN/g7dUekLDTm6yhfU4GTq5TskMnTGToGToGTpObu81PqcHTz23aseQAVxe86A9KhoibsGcKWLJoWjlFqJNCeVZCaki2q4ouqOZNWBlGQ0SSM3j9NzG6QeOhZqg3MJpB6uPpMqnXbSwhyhazLpuoYXVecARt2Yw/MnpoxnZxJ0gmMSMnAsUoeznHZuWmkXkmTVFgdtTknBH6QOWKUqzYyi5d2YNArI1mVwGknr6+TuZ+gVlbuPWGGGWJpzOlbeNadgeMmaESTUoTiDJ0DJODJ0CSQM6QJJA2yXp8XQRwnSVZ3zqS9DkZOmMkgSTgydgSSBTuOy1GoDHmiHEsJjOiQEjwdk7KLgOPyxWagtzILMFLdSHIoRmqMkEW12DfO1MuXrFZ5HPvoAFi6Rh6+RpaZGi3Cp0FCF0gdHO0AjdTcPEENDrMpFJh4DaIZmkW7IpC0sZb4EMF2cUxShlUCxSw0s3Qz4uwqY7Q9o1wgtDP0GUFClKsxnYlM6Cevk7FPLthcg/SDJ4+/SypIWcOcJ2cQ8xH1w3MweQEMk0I8inIkdwIQCdikk4MnQMnQMnQMlajW6AJvJ9Amb2QccF2/K+jyhJP04skgSSBK2oERX0GG1XOGBxYqsjpnWzyCCsiDKSCKlrBkJ0J9DPcfQXh3lTrDKTz5M4iZxkO3J18hM0gYvHU+onPuMcwA28yx7q1VBrWp5OgDtXIlltQ8cLdLqMfWMTUU7MUVSFNVLOTSub1lRmTpkJ86Pv40g5gZoF5+7ipxIGIAW8e9oXQz9BOjbxCE81pMJM7Bbt4u+Vi303p9bogaHBcXZ9I5zI18rd5cSpdfOFOdbkydVorOjwehUnZ2pko49JW0khpJCSSGkkJHgEZ6daCWD5Po7GXPYM8jnNvC7caEl28qSQJJAna1PZz9LmeLrrep98L3p6crl3U3MVYqVKsdFDziEoWaIZ1amBGph7SoYqq4YM4tLNaMirsjYxySzgCMtdvNdgxChStcS6bojp0XsbaqZNIA+1hRaUGlGrPT0Q8sdBbDSkGpMHaey92rCc6hvrbc02gEToYy8e6eWg0dtkObulEQ54B6dBI5KrMZ2JdpRC7oef6JaYV9NqXYH82Tw67KxlUjZZYXXNdoBnRgMPoB1Fl1VoWFDWuNLMFHBkkOdcmGkkJWVoGdILOv53peDrHlpc/y7aN3I0aT22PafNcQravW89PIxgK0GTANc3PQPIssx2AditMp9Zimq+XmTQ5olW7m5QTU4PEL7gZBCyqwIH59yeiSBoFBM6llPJh24+zjiIKDvz0sKDMucQ2zRqXnKxlNtqaZnqCcK8VGplBJOVVrIawa0TU6WU0ydAW6VTKghKqDR6g1NXkNBnUDjHDxw+oFDJvpoQGbVaikkcmby2dnFkHYLt/B6anz90Zp9LfK2rarTrWXLZ2xkus0ym55kBkK4FtlFyQRTWKka+gGtqmPq+SKElpOqlk6BiKNfPTqBbLfK7MIXWzqsLT2VM0CnFtef16Od6vFdoZ+hadqa5oqYkctcicL5CLuhsb56G/xob+bUeLAe8dxbCUGTZVhN07K51zSadcm9HQB0JoBOyZjSiO/G2cYU51zTv083aY19z2opUBbTn5kmtlDOhnIDC2upgeEk1F3QMpJqKk6L3Z6mTxrVXvSImUNReqtOCiV0mhxujUdGHE5nO19OEjAJlGXmM7EuzsO7oMDsbfOW6OPL7GYl1s+uulRlZOjnjFJHMJEIapyRRbC860nc103VBFJAk7MSToZOgbQA7Pn3zo72R5/XfjdDbJy3RCAXPQyB59G7ye3kd2C0AD+rAQUwebjG5RVHR06mWs2SpLkesqCeBvTFkcr6BwRKi6qVTdQBDMgi6QNOMg1NLO0J0HHsgIyE4juxt2LWTq6d4UXsMwmjKz0auTS8uLzHC2qKa2cW6DUHkgipoIq10VIiSqixhgIdpaZRz9LOmrSoUxd1Q9rZTSS6IxsQo6IEXl1BnHadRvAXFs44btcZLEa6lK/p+X1qVmcitMSrN43Tn5WHW1KuQr0AY2bav2ubpwMXucdrl3ddGTWX33jj0lDKoJ0xk6Bk6Bk+lFBamuNw9hjyr5q5PruW6SiXK6Rw7p4NxO+LzxWs5p4Rvo8lNNtC0ncOZnerdXflaSVKuFsZ0jNO5F4vqOXrOLxlUNsZfRzfMOWG5i7s0pMg2DANGdAGsKE5RZNFdjBgZRn50szMhJFc7rApulaOgHbCzvOcyNwMiWaoe+SdE2HAqsVwesitqEpugu8F9c1naOfLIsc2NBJ2Tmhm2Nyb41dxxdVW03d1RuTmOlmweXWEchqVnp4u3e1yBu0FNYhohe3H2BgZSHrlUq50IoK52uj4Xf5Ovb5wjBFU8J9WRdwxWmOUMSOqrToEkgSSBtLOsi+njiUed2desXcxcuQMDsluHC51j6x+WD6vI7FpZZQvfzU0aTbZ5xoxUaHiyNx1ssZVKZ2BQmgxsDdwnI7O1RpbAWdOtNNVrylGdTHlGwNk1jZ0tIYOg0XKAk0c2FiK7LbQptlaqpt0j8dMvQlVjrbQMC0eNmDbZ6YYivOVc5NVvdYmNLRKm8ezoSM6587Wea412fv4kAeDNGGiyz0Mtz7lWrrYOjhpscrt4QiMnp82qyXVWrtjKZdFZScV62Mqx667lNeovyOiGvJW822vH00MkdrVtpN5PXyc7Wy6zsTQvFXUEVHSaFJsLiQdTK1lVOmMnQmTobF16+G24GSL5vVPG2OfpZVz07z2+dk6fPeli9PyqeyHIxOI2w3fyX20rXMOgwBrB6TlNHDq2FmQpazZNY9mjGrTqEJz6ipKFZwuhaiubOxmckBriDE9qgAGb0AIxTnZK5kJzvmqLjLctKihhc71KcQSp2ABJaZtWdU0M8ZVL2ldDlrgGdBPKsgw1SCzYIZ1WXTQeMirXLOn7eNBmCzW3s4u5x9WcB0LByzdDymuenUFbS6GvKvm3B0Y1ONfZTUmwqvLEmO4ynFLVG7fL2VHSZth1Zi529n0kbmG8veJnlC9HFKuyGnOxA5FT1RuedBymXv4ukjtJqTJ0hkkPT6rkN/z+y3Hlbz7ZHQ5OPa2yuY2ibAtQ6KL53XxEWC9KLafZFt7OUHH0cXWdcLVGZm851POY6iVbNrWP0mUYrOFuKGDzu5h1nJtLXcc4XuuwGZRYQjJNQZMzMA6IDHbNWzHLUQiIwabCunICebUkM2sLON6AnHTE0S3lkYWziVHMWJ+iNnf57f5d5U2sXYzPMYbzOsYuCkmq2a4x2f0ONClCxWzuYu7y9LPNpdXIdhyFzYVTraQg+wystOXWliaxa9JNxGq6lodJ2obOIdG59VjR00kU1Xj0L85beV0nINA3T6csoTg82IovpdMfnnxONh7Gboow6+CXDNbXY21imY69PNhPK7atDLNHnZw3VaTz3W0CZvLnjU9Edhy53SZPnNzO0VZtlBHVzZfO9PzW8bNIO2BfJ7uHF2A6h7Oa1NypzXCGIGY9/TtCF2OyMkhSg8Adq4MtQ0QLDtHz0lRWbz751PR5bT3VkUBZO5jEkdFgdDF6kmlg6oTi3LI3ce45hThvGn0HO9Dhve0GkmoSaytIDQCVNo4X2zv3w88dn3yYcgeb2t7D3ebfRfOneY/Idfx8WXs45Gkdvi21Y6g8/0fPWmnJa511X01IydhNq5uzOmeOZEsWx9F6Ax281qgim6aK6nney14QOZ7Xlayy7TdOdLNAE6ssMIgKq7KKjBw45g+0Vb+Pq82+ty1uTydHc850GFlWNOHX7xzVmvr5vmLd0JM0VcyLo9bh+tT0BmSWTlbd3bnDTydODGMtD1kkamTUqY1tRyugEEdY7sZ4IHaullgcSACfUiLIp362Z+1idfjoBpVFc+sMDfxU8oocrYow+gwUid/B3orWnGWSpZoFm42plXHN12V7xodDz3RYbTdzSQnKz2hLue0k9egiscZTqpce7Lr5UOQPN7u/g7vLu6ipcON7LjbRZIx1ztxJo5dwue6Pnd8r43VaxMkGNxnp2FLZxtqNBTgtGjO1snZqZiHBqgiOnIg5HreWP2w2+X0sLTLp9HjDuXo27ATt8OeDMEq+ujKKjjKjadJ3764eT6GWdRZNhaZSmeZjWF0SZMebQ1duozIjr7UnHaB+KzX2srocbgFpZ++WF03Nn6zGuum5JqHLZAuchKm2IpwZwaDiMlFUAdTjSQUoIdka0EotEcnrQF7nNdHhpmlill14HQ8+gjdwt1PXd2xBYzZ0Tl6uW45mq6jojS6Pm+kx2tvpuUQwNrHHzevn61TtWShnc6lKlxLs/bytRdbN6vS8zv82xEUXUZPF9vxCsvXxz6nq88kbm1G5zo+c2k2kkfSa6L6bgSMmcy28bbjUI8HRpZuzk69KwWYUnYX8fqZuomNdkx8Dr+jly8XtOZHtnY195x06T+PqeEq98OaZXawc0qfN79Xm9njszp48lK13/MquHtFZeVNE9N59frHW5GNUPW0AOlisYzBCpdssrdazAzKuvAWy+AXxodq6FMQteuIWxoHC2AY4TpRSbs8xszRCUEmoxtQUPczT9BzuhnczBC89Y8/wBDz6Lt/A3k92mUckPGcSyczTzXHMUXj9EaXS8z0uOpBArqa6q8FMO3Rz7jZ1ea3Y0slJk+Idn7+NqLqYvodbGIx2M2OT6BEOJ7PjAKLEItdPTKvk3p53oed3y0RyB9JrovquAmlFzZuYm5nqFp5mkzP1crVuYDF1NR083XLrxNzidMa+o5SWZ3VOcZpKt5XparZHuBy23Kx5YwLeYOF4mfVy6B27IY51VQRgDHCdOciwdOa2+d7qnM4feD3Ssy3RyIOg4+7WpB7JGfNRA3MjsxrVa1iarQSVbBZVUKEnKNENinhIvgHJOUC7W89j0LNjo0NRtz7AOg6HKYNrNbSx9jHVue6Hn4qzewd1PaZPkURMjSWWeAHL0Xj9EaPS8z0WOss6I1RrXhC5AFIHQaTl7vN9RNaTKeenDvF/Q42oupi9yMLc9CNHHjF7vGdjxqRhoJtroxia+fUPnui5zfPTGIHpQovouBGdnNu5h7ueoOjnaLM7WytS5VVVjS08tXN3HHBEJSrl6ss1Kpa+M4+5pBZ6R2ObOhdTXjbeJxI2lnDtoIrZTb0GNJ2YWfDF6fJ9JzFnV6POdJJxwXW4t1nWanQk8GZtYtLTMy+lQHknAdGSsyc6l0b80aGgPccwHSscUVOlrBBc6XUVTYqnBnZJRcFF01Rn6MRDm5RwWUF0sO2MzSx2fn9/Bhy3sHdK2mcbEtWJfotQEwGXzIxA3Rlo9Bz3QZ65VtBNZhCE7sFWZj1h0gQEGdkRiaGevJuy7eSNVl03pzm+OuLbRPbHo+U6TmsdjNDPJa6kG8Xm3hz29gb5alF1NzXTdRUis7Obug53Zm3KovbzD6SAxNcU1qvO1Agwoaua4gzs5sR1s3mPG1zYoxHbr52zShtTM4tRMuPOTp2NvNGpdHy+bO1SRp7pXKdABsxPLdNjZVrpAcdyurlw96XfCY+TJ3YF+fvnEUkfoyxM0sAI9hj9EEZpDU2iKOfo4TBrVRN2ziggQOQDRlAJsmaQ5IrQ0rhUaTwJbLNEKw2lg72HLbdxdIOiBrllWS1h+8XUGhZVzQxA/RkfvYO9npk6I25C5TO6dCBvgOOpq73OldoZeemRKhd3MUFbFM7T52eWukXlbOWi5HpuYqDrxy6W3VePzdFWDuYW+Ou0oaQIPcO1RF2cuWLpqsxnapNvGab0i8XTjRxSQtcp4WzjExSdzpn4JUaB3Q0ahwOjxHRGvIqppG1wuLo52PQ3i5d9kobanPFROtocpdZmCXutQev5fQS2SuTJgy37PntM+kzcfbmjs68brwQ92fcc3KNlz0WioxbzihRmyZHnt/ngsDKFmyYvUF84sE4yYEmkKDKTQw1sAL1uc3Yu8ka6NFnzAkKhRIVu3h2KtMjOPGbRZXL5gYgfowP3+f3M9b+e2DMlyom2bc84teweEQzud3Iqsmh5AP1YnuAh6Es1w1tnkbM72sDTzAOJFqH04uM2d6OVOjSNetMFQ9w7muKZqzTzD1WfGx6mLpTZerk9BGgwfRUa44gHV4bWBLVgSAWYQPE3sPqxvl9DWOiy9wGRSTJsGhy3fINg5+Osltzpg2kmVrjaU54uV0XOUxJGZzrpree6PNBltLXIKLP14Nh7POtCHA7dTrs0otKMmmUZBDnug54JUW1zU6JxAp4XDUJRB3Z2oOoipgRSAWxkaCexMS/PUOmcJu7ZxdOp0LM+xMO4O1LVgyzvmRiRujA7f5/oM9Ic70cMzM6bOwAsFsG0zlXFXNkxiE4O62hlJAyk4PfWQqJw9zCzs6ucWWNNBWMYKI56L06R7x6VRoOq0RZdQVmUbQQgp2aMurehY2XMdCv5Ho+VDo8noubR0FsSZrjevzNMC3oSL0PFBLCxGWhpSSHuZUC5zqs2050CxMUg8SmaFG02bBMk4mDuzdcWbMt3zL5Te55qXWcr17HZNLnCMWrYugjzfRc4FkJxmhyQtAI302jbQzkImhkxVW0AQNfS1n302Jblrzz2zI7Vk3jalVjmTp0wJWOB0oLO+cGIp6MC9jG04uOX0WBJOOrnsccV9MyGoak1aii92Vy7s4J2cLCRiFV2dt1Y655UrQoR1qYMyqk6qSE0BHWk1j26xjMjSe+pvjKU0Mk1TWNoRpB3TcAsHpwRHYG7EcNMGYyXGQXtS4WtXEJtFNWSqSLItFk5UyC16mTuVMgsVbBaqkFkqrZKs8wGSkU8W4lz27hVOnt1IcXqHSMKz5AXMODCed3cJO+m8ZMcsUoCWeA1KMgSTNOOQMIiqytmc84C7FV3TZ141jdgpEJc3aAKkkjO8ajYGmuejtxuMa/RQDBaVQXBSFEEkrhouzK4yiK9Mrl3Zwd4uFhA981s3BLn6DKGvTDfQcBL1QwmuglzUdOVJ1XK4ED1aLmk1rZaZ4qnVbinGLsTWSRXC2DGjY4Uq5NUSUwgpSCprmYNOxCi04hUrYsd4SBJnQ7xYJqhmEXC3ZuoM4aKHjKnSBcrRzajpI3JMeDoVlBOeMyu+LVeTqZad4hIqdJ+drAoOw5OkCZMJxyB2WvGxoRWni1J0kFXyHmwmut06EQmoXxkm49kIqELxItokXSwrCoDjnmZwsdk2uLJ4srLEdyYN0ItGS5YiTvWgvuoLVbN2ZHDo0Y59zWhSr9IAslXUX2gQ0jWYE6KaM3VRTTBrUOB8QmQTVCbLJM6bxrqaJmC7D4hXIucWQWQojSJlCaJBXjUoHVRckQCgGkgr074wkmmSY0osFrMgdVykKyhs3n13RhBtc5jD6dxrVO6YyqIEgiBR6iiO02Xr56bDX1J06IZQRshMaRQ4RZ4ilRdSx7KbWtKi0sRNkI0yJhzTIVDgRTCAWuyBO7BGu9k8O7WhLy5nRAYe4WXlvsC3AECNEMqPSXUqbAJzR0A4jMreYkQPQw2oWypuroapuJCtTIDIsGPC0Vy5IyEZcM02WQLZF3whIHmO4WyjYiLO7bUzk5jGUwqrucBb7E0oxoC2NjsEG1ZOceeimhYX1hOx5J1WQFA9hSAdmiOULpIrpJzc6yRb6JesBpZs0JCUdsbyqJzQ+7koDs6bBrtjxa06Q5g0JVJ3zih3KMAsVLAQ1dglXKLIW1WNa5+VpUrGrmySqHEbESTHrMuTDvkk2qvYJjSkCrnIB6TmY0HqQr6q2lRazVg0KnOSVoNlpXbW1zNVtcESGJVSlZWnaLdaOl7HE1tE5q2ghk67miFsWcGhF2rHaaaSgCsrTVE2sapmWkxbZWpjK9wz5HSaFttrHTOTCra6LVM7pBQ1yGJUZVUBMdW5Ge6DTWMQqaNklT52nmce+NXcPpO7mamXFBxlHbHQUozcXZwdJgTOwmdkFdNtIEW1sNQjEU3YsKrJ0A8oTornXNI/aw9qydTyajNkm6ZAmekLpBXMui1aLIziCnUOBjVoJJog9aoc3hlj0qomBuf/EADAQAAICAQMDAwMEAwEAAwEAAAECAAMRBBIxECEyEyIzIEFCBRQjMCQ0Q0AVRFA1/9oACAEBAAEFAvoHT7U/JG4XhlzOCpyLkwa5+Ub6Bzo/BSNtx7J/sUD3qs1WPT1Hj106LZdqqfRu/wDbRWLbdTQaW+uufYcP0CxRiMYsshiRm7clJZ1MSPFjytMwDE5mIv08wKBG5fxPI8ronEaN8ScmDn6B0+1PnG4XiOIpwWG9Qu0/lG56rzo/BVMtlfz6M+77asZTUcda6XsDbifqz2+miv1bdRV6Nv8AfwXsawfUK3KVz7Dh4IsJwGbukshmYYnI4s6mJHixUyQMDmAQwfQBmdlFl0Xh/E8jyuicRofiXkwc/QOn2p81jQcT7usRo6zGG+zc9V50fxoe1xlfz1+Qs7aiztqOOqOyF2Lt/YCVLMWP/nW51qrn2HDwQR2g7muWcGffHavyEs6CGLHlSQDE5gHQwdQuYzBQ9haafT5jDaz+J5HldxXxHn/JeTBz102l9cMuyz7SjzJw+dwHRV3WMuCRgocyzmNz1XnR/GoEtlXzafuvp5fU4Feo4/8AE+zP9i1u4/rr6Dh4OlkWJLODPv8AZfJZZxBDBFTMAxOYB1MHQLHsChmLzSJvsVMLd8reJ8h5W8CyttLHn/JeTBz1DMsE/GUebn3qcQdxPyjCcEnM+zc9V50fxJxfKfm07BYG7aqaj/8AAqueof11crWxnoPHobGMGWStYolnBn5fYeSSziCcytIO05gH0GCAYltuITuajTj06E2an8b/AJW8W8vvb419Hn/NeTBz9An4yjzFHqIcoyNicz79GXt+X2bnqvOjH8QyBdKfk0/Kiao+zUf/AJmmHupQYCy1e14w8YZKL0s4M/L7DySPwYIo7r0A+pRiW2ymo2s9Gy5B7B/ufjf8reLeX3t8a4p2x5/zHOlVC1r+pb9An4Sjy0Y/j/UEGFOIjQdTwfP7Nz1XnQ/GJqJR56WDjVcan/1FSP8AxaXypPtHFnGo85iAYEs4M/IcfkkfgxeiwD6lxLbO5qaaSsBNV5DwB/zM+275Dw3l97PCvo8Hxjk8fSJ+Eo8tF8f6j4NQDQDgo0HQ8Hz+zc9V50XxiajjT80Z3DM1GZqJtm2bZtm2bZj/AMWlr323UZq/8Om86fEcWcajzgjtFMfgwDdZbX6Vn5Vx+DykMSD6WOBZbmaSnMtQBKPDWH+QH2Z/yyfbZ5njSBDrdfp19Kz46+jwfH+X2+kcfh96OdF8f6hwB/ANNvHdGrfoePz+xHfExCIs0jYr3iXv2000vTVeN0AmJiYmJiMIf76q/Ug0OZptN6UK9n0OXfR7Qw2n+7T+dPAlnGo8xCYzSuWcGHy+wBLIuA/B5SGVwfRulviB30o9mo+Og+zVn+UH+PP+UT7D5Hh+1ll9tgf46+jxfD8vstbN9I4/5/ennR/Hr5/9bT/HrEzd3Q1vmHj8zw575MyZmLKbcKdQFNmoyNJxpzPtqeLpmZmZmZmY0P8AfTZ6bU2q6joe01WoVYTk/wBg6afzp4B7Wcanzlhn3rlnFlgNB8lrMC46NweUnqD0q+pbEstlRJazxHOlPs1R9lB9mrP8gb+PP+QT7PueLPOP8dfR4nh+VdBYDag6faDg/H96ZpPj1p7/AP1tP8TDdqtXUMI+CrZU+Z4bnqsTxs5ml8aTg7+1r7jf9bQ8/Ro7BXqdUEGo/p0u71k4zLe6WDFn0EFT/QOlHnTwvD8anyEsg5rj8GfkkzAI/B5SGJ0Z8R7JtJdUxH8fvpT7dUfZS3s1J/kDfxj5mPsWGW+cb46+jypGZU061x7gsaxnPQ3M1E/E/H96Zpj7NT7rHTZp9Of4s/5eoPs/IHCg5Y8Nz00tCXy3TvS1fjYPcqdqBiUjMK9rOb+fqaH/AMGlO0rbmOLAv7gMuowX/u2lpTRtg1FdY/8Ak6li/qGncXW5iPW0ZcwVnKiPwZ+SxR0fhuxSGJHbAZixrr9/pfyuuFfxPOlPbUn20n23n3qfYPlJ9qQy7zh+OuBSYlAjWqge4tEpZ4lSr9P4t8f5Uyjw1XJsPoUn+LP+Tefavk3jVyeG56BijNqntSvxcjPqSjiryOcWDBv5+pof/D+mkC4nAc/y/wBoGZ6bBWuUR7XaLWXrzMsJZfbYJmetZlNY4nqq4M/KsQdHlrM7JDElvFfnUPe3yXeD+J50xmo8aT7bvNfH/ofFOl/nP+dFZY5WsWXkxaXeJQq/X+LfH+VMq8dTzn+Kpv48/wA1x9qeTeNcPDc9DE5Txt8k40/jp+Zefdfz0rQ2MQQejQ/+D9OqT07qVdEpZ1v0SCv+yqo2NYyaZbHZ2J6K7IIPorc12ak0swbbEcEEYauDo/DcpDwkt8V8kb3O/vc5RhlTzppqPGri7yTx/wCn4p01HmZUF2NdiCqyyV0KvUnEZyZx9H4t8f5Uyvx1PJ+ND/H/ANbfGvybxqh4bnoYnKeFvkvjS4xVcFY6hMM4JfuSOitsbVuli9Gh/wDB+n+orlpT7hYmRqqfRf8AqrrZ2crpqLD7v6hOICVatwYoxBGaHhuUh4SWeI8l8rF7sjemlpqlrbrNPL/Gni4e5R7T8v4qpEM1HlzKqHaV0KsxjqTiHv0KK8s0xE46fg3x/lRwnF2N+sahkTwHyWeNfL+NUPDc9DE5Twt8k8a9IpH7FJ+ySHRLHq9OPxmbpmZgjTbk1adrJ+xMt0zVr/XXgWU8WszGmsVJkZsrSyaqoVW/VYVJigkhF09V9hJI7Y7t2H26Cfb7Hl9RVZo4eOVBlLZBMLdx4vykPCSzx/JeW7zeQj+Lc0S/xol04TBa2tO1hGY+n3muhVmMfRkZsMN6z1VMVoGj1K4spZJ/zfw/KjgcXct4r4D5LPGvl/GuWWad6Dz0Mr5Uey3yTigTECxh21Us4xMdBFhlYmmQbNs1C/x/16WpXKgbRYPUVgYarfXfUBJqGL2fWBk6KsAX3ZBYsymZ7CsmnmY9pEUd1gn26DlVwn5UMZ5B1wR4vzXDwnNnj+a8/dvjbxbyol3jTxax3IpKhVWNbErJYLj6S0e4CNfLXLJgYHlVaVivmBoCDLdOGF9ZQflp+FQMmorZWbxXwHyWeNXL+NcPB56GVcr4XeScUcGBo3jqY/GJtjDokMr40zdszVN/F/XRb6bpYCuoHfSNliva+p7Tajo31r2W/wDh0l5zdDFG6WV40C8p4nxXlB7YZ9hw+itSn8m44bTtkW8r4vykz2SWeP5iWN7Utyh8X8qJd40ISPTAmZsLlawPozGsAj6gCNazdO82xwIOe8BZYt3Zboj5DKri3SSlSsNhRvUWyaisEbSqjzs8auX8ao3B56GVcr4XeacUcGARuNVGg6P0SGKZVcUP7vtffvXo7bz9DKAOlY3WJSgF4Na6Zt9NjrWTcmBx+oqSvXEx1oTdbqrM2097Yfj0rIt6tXcmNp4s/FDE8fs3kONo9A6i5qjzPxpba1h9y+L8pPskfx/Mc2j2VeJ8X89OhnpiDAmCYF+gmPaBLNRGYt02xU3Fm2kuT9JWCUt7AYGzCgMuqMK4i2kEbXrevbbZ41c2eNUbxPMAJJlXK/Hf5rxVq1A/epP3qQ6xJbYHlnCt3HeMsIiwxRCvYw9cHH106W1ohK9C/wC2a/UNawmkeyWH22fJFECzZNk2SkbTqT/LV20/2df8ShV/cNpaHmppamywdjyPAcDhoID2PLeXRO8zmL4vzXPsvL+J88x29lPj9lp969p3MCfQWxDaCtmoOSSZiYhYCF5Rc1Nup1S3p9I4KRHZIuoiXjKPOY9IaPQRMtWa3DPqUDIilWs8ao3ieYjMjN3NXK+F3mneU0rt9Jc+gsahZqKwss4iQ8MIIYnGez89K132YRaDz9NAzcgGNSrlHu1SKe8XStbZTpvRcDdLks2v5RIvEz0z7dR8yvYK/RxalRbRq21hrQJeV1GldMg8f85+Jg8vue6P0/JIOV8XiT7Ly/ifKN40+KTbAn0M4Ee8CWXEzc2cZnYQvCSf6h0xmFOlV+IlwMDzsZZSDLNORN7LN2TZ41RvE89DKvJPDU/JXzV4ge+Nxq4/AE4mZiYhhcGFoYeisVa3UPYPq0WMK+AGyNY6rTp8Ow4PFG7awyuqpZGiQcMZum6bvdqPlsVtj0qRsG5qKnNmLb0S2iqn+VNQoV/+c/E9G7NG8YfJYsHD8pPsvL+LecbxoUkVpMdWsAll8e4tO5mJbU1Klv7Rx1sxgQEiJqMSu4GBszAMspDRtOVNnjVG8Tz0Mr5Tdstrbeq96uO+6Nxq+H4XnHbgrDG6mH+rT03MAlxCvYlr1+qrVW6dv3tomlbdRY+xd2ZqiNh5SDiyZmZnvdSW1S6YJqunMr0pdmWqnTaPT2B9bp/Uq/5nj7HmHug5PjDzF+D7XUuqJPsvL+LeSozxNNErC9CY1mJZfiPaW67oWMfUI+l/pCmbOucDeJujM2TulfTEBKyvURLgYGBhUGW0Bh6LJG4PPQynyqAI1vZK7PdVaMeoM+quGtE1L5jcLyIyziZjdTD/AFUEGrAM1vtFbBq+xlukqZq2fTXPX6q7rKH9O61HreuJBw82zbNvehP8kADqZgTt0JwH5bkw9EPR+hn5Vd6h3R2bak+y87CwXSjK1gdMx7QJZqI1pM5gEIh6pWXJGD9GBt2mbJ2ENgENpPUjIlfeYEYrE+jEDFZVqIluYGBhXMtozLamQ9DK+aWwuqtBlKbyunzP2pn7Uw6fENe2GVVNYy6AxtD2tqathGirmFIYf6a8EpZsGnPqV6kfwpZYJQpFWoda5ffvu0lhtq1FatWnjrAP2yQcN1oG6/TKG0YXB6H6NQfY3dj5Hy5n7XT4sQ1WRofJuf8ApponxPysAyK6YF6u+2WamNYzTExAsAjCEd/q2zbOwhtAhsJnuM29cGfjNOJbnftMTt9OJiK7LKtREtmQY9YaW6WMjJDK4LMKTk6XnTL7dsxLEBW7ifpwHpdP1AD0oZVwY/J/o0mnFpOlpIWhFNI2LqGJq9Gytlvr22f5eobR0ldNqP2zarXB66NVZWLhqLUHI4eYmJpvk0v+l9d7e3Hf7/lX8noD09V4jh5+X/RZR4DxIJNVBiV4mITHtxDqhLLS/TECzHTGZ6Rw1JnpGemZsM2TbOwhsAhsJnczbNv8cwZtEoZUt1N/qk+Mqn3AmybDO/04mIrssr1ES3M7GPUGl2kioVOPa80k07ezMzLD7beJ+nvh+n6hZloZVwTH5P8ARpr/AEodZUFpuS1iOyDAbE1aCu7SWbG9cNDpbSUqrCLSvqzUVrkcN10/lpO+kVtRXEbcv0PkrrB/H5XLzNIoMTKabU2B7EjweYnFelXK6VN2nWuAYhbEe0CWaiM5bpgwLMdFRmiabutYEOIcQ4jMsawRrRDYZ3M29dpg9sVHMXTMYmlUdT4zTiFJtgla5lFKGX6Op1sHp2fRiYiWskr1MS0GdjGpEemWKwOjlGPTmBLB7bey5iOUZdfXh9cu123EQylWaNVYA0P9CpmehmYNb0at7LbQVrH6h7U/ydUEULWFQzUXrSx1jlk1WUtt7CLQ9kfR2KNjShT62ib/ACVQhvq1TYbG3Tjn7VXV0ae/UtYII/P2hmjX+HSdlLYj3AR9RGct0CwCY6LWWldAEAAhaM+I1wEbURrjC5nczHTBM2RUzBp7DF0gi6cLPTExMdT4SjgNAYBEErbEa327Bbq7dKMEFeuOmJiJYyyrUZiWAzsZbUCEX0Xrv2j9yZ+5MbUZGNw9IS9NsMWMYsPGjr/g2TUrtuztaxt7/VUe6IFW7TpY37aoDXX3CARXNb0W+pTqkZbFFioVOo1fo1ldPpfdbpEZK0wKlwrDsaRuevYlL7deefpewKNW/qNd2n4njpzPyfu8XlF3mntN4r1NmozCxPTbAOq1kxahBgTdGuAjakR7y0LzvMdQkXT2GLpDE0qCCubBMTAhdRGvhuY9T4ShSwIZYGgeJbEsELe1D/kk9rADGXE3YgYHqhCsxy0S1llWoBgYMLagwsres1kmEEDdKT2zNR4mCNEh40n+vNZ/sH6603lNOwiWAh9Qgc6moKy26x7EapuZptWaFquNz/a+70tQNZWVovUwkGCoYVtse1QFsUzX3BdM64FX6jUy/vtPP39M/egw6pzDZa0I7UpLGy8bkTgZig5AJg01zT9rdEArh1GFZtzZ6KJiBTFrgQTsIbAI14j3wuTMGbYlLtLK2rhMT3SqrL1VAALMTHRrFWNqRGuZphmi0MYNN1PgJ+nR61MfTAxtORCGWCzEGobCP/ILMho4jLDkStjMxvpqvIiWBg6Bh6OGK+10xKfGX8GfZonTSH+HM1fzn69EwD57ZBmv2ldgxp8eh+p42aGtUo/Uaxt0hKP9tXT6mrfRbVoYk0D3TUzdlgnbV17jqvbYVxdj2StyjgAgLH/le7+Ok8RFZp6VoZdI8FNFA2tfAMTtMzJmqqCk9MRIIMQviNdiNqJ6jGdzAmYmncxNGJXp0EVBj9TUekwlEp+VOC+JvJOYZd3sWqV1LMATIm7q3gnGgmetlYIuG11EHIYiCybswiWLK+XjsuCZuitmCYiWMkr1AMBBhEuHapxN4lz5hgjRJ9tJ8M1CZtsXa31U1loqnbcrUSvSepNVX+3i22IWZnOmOoqr0z+vZZWLA29a9EzWapmAXR1Da9fb7antK2zavDf7+tB9aysll0u2bKhHVJpG9rMWNdW1f1A4n5aetdoDMNqVzFkWpQe27tjsehxlxuqNf8vpCemIwAm/uphEcRuUGZTRuiVAQLMTib5+onKPxTKvkTiYmJiP8lY+tvBONB9D8an5Kx7aVzY2nEegidxPVjNmVx59jDwnknBEI6JcVld4MsII2nd7uh6NEh40nwy/5NR5V6SxxbpnqHXRVrt25g7DWsBRU26r9TsX06dI9qV6dk1c1Vnoa1f1AGx9RUiV2tXa+raxdCWFD2hYG7avxXtalnZm/wA04pRD6VxMftFputmm0bIyV11rY4rWxyzU1lzXV37wLjoPL8ZgzPUH+U2Q2xmJgHdOjiP5VDvpxB0PQCa8ex+KZX8lfHTPR/krjdpulamw2U4Xo3gnGg6bTMR/HU/JX4/p6BrrKxtce30+1ww4EWPPsYeBK2MDwsIT0zieqZUY3EMEaJDxo/hmo+VF3asLLUyrjD9NPa1bI2U1W70/2oecTUd76mDVTU3tVWx3NP0+tXsapLFvoWuVHMNW6YwNT42StppasvqGG+we6ui62uuilYSZ3Mez05rfaNNR6zJWqLncBx9h3DZAOBC8L+/fC2Ru73g7/TbKaRjP2i4tr9N06OO1nlVzRB0PRBP1H434pifJV49eZYuLa4/TTEAXNhOj/GnjoID3XGG4s41HyV+P6YwFrn2vx9tR8sHLz7GGJyE9rdpkzJihmJVlMUkTeTKE9SxNOmGoTGpr9N1h40fw5l/yUf7ojcXfN0/T9vpO21LNUzXL7l1j2C6IbJXfbXGN180+kNsfQfypTXXG1aK1Ny6i5eZZbtl9u6YLNp9KqNuHpbGtiU1VxrCxyN0sYBWY1Q6dnvTCDvB07w5MGAtlyibmebLzDVeJllKNmVLupWr3KsImtWLBH4t8quaIOh6Lx+o/G/FPK/JV4/ebTAvfWYSad9ws6D6H+NPH9PHbbBkTc0fx1HyV+OnOLt7MG8R46j5cQcvPseWlXkPFhmelAnfTqa7NT/KWrxAO+JoPnHBn6h8mk03qB9Cm3TrsWaj5aP8AcHDntb8pErrLsunsrmrsvn3qsD1/qLhnmiQJp9fUpigAO6q1+oWsfvatlr+pZVYan01vqVWudiICNTp+2npGmr01hbVejUDZYoBYkN74x7MUQDMrqVBpZxNsJ7MfbgR3Xdg3mupFHbAcMMx0Fi11OLtuxBzCQZrPFYI/FvlVzRyOjdFmv+J/Gnlfkq8fyAhlrmsXXte2i8rIBMT79LPjTw/TuMzPSzx1HyJ46b5QI/iPG/5hwPJa99up0ypUY0q5Hj+R8V80ExLYi5LJ20ntvVuzNNccvoyPRg8pqPlp/wBtY3Fvy/fTIFVu01m15VWqJq0xK61rX9QVVfTaw1LqtSbzXrrUSyx7X7w9dNqDVH1LNKH9vk2pbLbvTuscBCxjFo3LOBEQk/kqyhBVPsxwTkKSRGbDCoQ9q3uwzakCevYw9SzHqmG2GzM3ibxKrdlms8Fix+LvKqUcjiN0Sa/4n8avJfkp8fy3TM1VjTuJorPTYuGg6HrZ8aeH6d44mIJZ46j5E8dGM2kR/EeN/wAw4+5j2O6nlpVyPAeZ8V864Yw3HTUqldlYZSm2yux4zPi45ajUtTG/UPbpTurmo+an/aWNww/kZMyhcV6kZRNHgZNdgRWlvxvVbYMSuprGu01lQrRrG/8Aj7M36MomnqSurXUJERjNFWHIAiy4e/ULg1XBtPmFlE3EyqgrO+1RtgO6ZYTHY9geHbJXEe1K56tlk9GLtA5mJiYmJiYgmo+BYsfi/wAqpRyOI3RJr/ibxq8h508fliGW6f1GZfSv9tkVEWvb0PW3408P03xSOsCy7i/5E8f04e9+H8R43/OPH7tDG5aVcjwHmfFPOuNCcGhw1bEAEZdRgEz9uLWt0gVZo2/hLCbfU1AqGRG4PyflXaMeoGumsv26pNXVtbVJY/E1FO7WaSv01uANP6awFn2uYJVp9cqpfcb3qqaus3im06yvbTbumoxO0bTrk0vE0+IBieRMYmHuQSAPa27Bd8QMqy3UGLXkkhBgt9GZmbpvm+Kcyzvo1ix+L/Kqafy+xh6LNf8AC3jV5Dzo4/KXHA/4t/I+nsFVtd5ss3dsfRb8dno+n+neKtibswcamX/KvjonK2lsx/H8LvnHifJoYeWlPP4fnj2r5pLD23ZlTMsUloeHbCta7ajS/Fb4irc1Y9MK+6VDB6NwfkVSx/bCBPTtaxAt9nq3QNgj9Rs2aa3NlluwXauy1MmG+1o1jP0/T8fuGOFei7C80NlT7lbtM98jBcY+27cB3PYpkg+JBIm8Bd3a9iqVV4hOIq7em4TdN0zMzMzO02JBc3pJ3Cx+L/KqUcjiHok1/wALeNXkPPT8McRXzNTYEVH1L16GtDNYqLqF07IqLhBD1t8F8P03wtbbKrg0V+2oOZf8q+Ok+WP4/hb848Ty0PB5aU8/gPP8F804smInKiWjCX3FRuO/S6vCtdvC8O2BpvdMYisTYI09BdyJsMfg6Sy6aTSbXu01diDS07bU9O2AkxK/Ub9hTsspNdq1l3/YV7K9BiKlg1MsqJ1VSW1ylpduMHtnkN2Sd0BmcwtC2BkCO/cVMzBVFefVt743KkN8/kM2uw9NpiwT1CIHzAem6Z6U+Sx+NR5VSjkcGHos1/xN41eX5afx1DYWq33alGNVKGnS2N7q6LrVN9hFP7ixUjdbfBfD9P8AHVt20o7rxb43fKvjps+oI/j+FnzjxPLQ+J5aU8/gPM+C+aRp9k5q8bj7LbN5mcTTNlHbat1rF9EfYeAcOGhMUDFrYWvVLm/VptQhkt1KVX366tV/fVBNl17MpUgzSvi9MGW1DFuKNX61eyuxbF11w3tr7dmjAFIl3L7ZbXgmfeE9jCTGYBcvZK6to7Caxv4+yhrcwVEhEAn3/KYjKDGXYUaAwrmcENKD71j8ajmqU8jiIJaOyTXfE3jX5/ek+zUPlq/k1epKV2/qQNWZTra0o3A2/va8V9w463eC/HoTiu3NjV+xaXzLvG75V8dF8kfj8LPnHieWh4PLSjn8B5nxXzSNPsvNT4XV2hautFmFtv6aS/bFs3Cyeo+Ub2Icrcpau0bXzEvtQHJMrTLqoVbtOlllmmresZVtDqd8vuVKrGa5iMQEwVs0IlN9lUOubGh3ObX9pusUCythMZEa1clneJT3rrxBjByBqX/yO7wIFjccAcnqZzGXYytB3jDIE0w/kWNxqOapTyODFsxHfcK5rviPjX5/enwu89NW1h124N+2t9L0aP2d9NX7X9OprNd6pXqtO3tds9bfBfDSfEvtLWCU2fy2/Hb8g8dF8p42gixdsf5/x+7Q8HlpRz+A8z4r5rw79xxxPUwNQ+5p9oOoPeqztdaBFs3Rbdo093uJms91tdb2MymsgbmX9OXZbW1Nlf6gAlWv3XXaytEzNE4wKwVuoRIlHr226P01oQLVrdMWdarGdtNYigelTYcRl9tw2oGZR+4tmmQtFSJXgY79p5R4oNrqIvez8nMXhvj6v2LrvRT3Q9GHejtFjcajmqU8ji1sBrTKrIhmt+I+Nfn96fC/z0moWtdTcLbrdXV+33naGJi2Okyd2mfCK2et3gvh+nj26pNvSs+8tmqz5B46E/yOeznAJJVvn/H7tDweWlHIU7BSdzIdo8yfazfyJ4mWHEPPUfQrFY7FpVzj26fTm0ikrGAK1bVlaJYbK6xAQy/qDh7yDEqLDS1BtQdFXZL6G01un1Vbpq71YaOxVs1FqpTprB6MqI9X73tD2LcarsrdgBkrVsrA2DgDgZz+OrbbSgwjnC18CcmfiOOhGQhly4dTPtKxhVjcanmqU8ji/hovaUntrfjPCeZlPhd5VvT+1r0tlwKkOpqWjRaepqKtN6uovo/b3b/Xio1TdLvGmxVXSOGbW56V+X/Kz5B46T5Ce1nj+B+f7fdoeDy0pOCNQoCXCG5cdiSoI/bgsE2iWLmNXiP2PTT1gjUVYWCGGUxeNHj0rmC126wbNzZ02qek3631K1awQKQ6U+pK6vSr1X8Opq1FdifqNyuVVnh3AvVaFzEYifuNUKkvdHQsNOcZbOG7TUsDqPI/p9e68DrkmErPy1niksMHZD2VOei+HWz2vZ7qli8IuYIsbjUCVCK+2LqFMbBB5qUYAms+P7J5mUeGpqZT6Vfo1alK69HZXZbZVXqdbq6v24095oey46h0FVVXr+tb6DT9u0bS7g1BQaCXgFaalxXWqm8ex/kHjpvOWeP4H50UtLKikaHg8tEnp9j2MSwifuYt6zcCCcTdk3R/LppGlvdCJWMz044w1KRRgVh1Oqsujd5iEQCfptS41VavRoAPQfsmpt9WzMM0ihaLUQ3SxP5qB/kSuqt3uPftu7ZMY7nmir26Ttnsem0bT3X8tUc6n8X6PK+JxB47mmWmZYMpX3ijvnArx6QiyxsRzmAwmKSJUc1n5ASJWczV/H9k8zNMcLrLk9D1bBWcY4NNzUvde1zIe5BmnrWzS1Erb+5afuHn7myG5mi2lYdQ5mmsb1Me69uzeY40nmZZwfD/ALVvtFlpeNPseW4rg8X8gYpjRZX4twPK89mHfohIJdiDNPXCntIzfUnbEHF6epH0S7K9FWEs0hF1mjULp9QdO1+t9RaNT6Mu1hsTbmKkdcNTbZWtljtb691pqoStf1BALRq7gn6cD6TWTIncjVtilZjM2hV8oScdg2ejZlvfVHhp+THuvZB9J5EHZ7crZU22yn2uOl07zPX3iVmL3lc1fx/ZfMzT+Fe06zWIr16nTotVX6fWadPp69umXThcL6m6eoZRaK7vTnpz0jPSM9KejK69r71moYYPkONK21zaJZaMG325/l+0boYZXBw/njqvFY9rL22d2rzL0wqjMPaIMzHY86ZezL2FX8icdF7POZkb24tqJPpHb33ARaO1GmRU12lAVZYfdW21v3qbKk3jUULKt1ej7gFgDxNc38U0a79Xn3d598wntkBsNtP+w/jZ4rzyzmLx9DQS0Ya7wERi1HPSw9KUBZa0gRZsXF+FatvbUZq/j+y+Z40hGP1Jl2b7We/9xjSn/E1RHr5mYWgME9Rp6jz1HnqPPUeeq8Fjzc0Hg3mOBzkzv0Xz+0bqYk+35P1XjTr2Nc9Gel21o2ppacpq69o0unJF9JVUG6yivtsnpT05smyenAGEw02nLk4JG3tts7XafBeV2Ky620CpRujVDDdmq90pfCWncdSQAe3Q+2aw51M/Tlwn27z7fccTmf8AWzxu+NT7a/M9h9Jglnetu9H56RsW1+2GPzKvIkzvFJmo5Txpmq+P7L5HjRKCL9OH1VVVdOq17qazlRjsTN0zM5KrMTExMTExFUZ297wBWfIcDnoYPIdGh6U17p6M9LtYmx26KpaJS0oXaM9G41x3WaavFeuHv0ye29MqtZXU0jtj+gxlzPQnoz9ssWgKTXmLViGoGemBDXmNp1iUKIEmAGsPuzMe7PvY7rDxQvp6ecQZh7Dd7vFG5Tmzxt+Jfjq8R3s6aa1ES8q1sMHReInnYcFo3Mr8zCYhmoin20TU/H9h5HjTNhbXtW317PUrBsaxfdlduxJ6aQ1LCoE4+tOZf8f5DgA52mbDCsx7gZ9mhmJp4z9lfJsoZ4+leejZKVxBjAeZm6WP7c+prK/DVv8A5Wnb2schk/kQ4G6bpum+b5vm6bpmbhNwmRMzdN03TdMzMyJkTdNQe2saWgtqw/8AKHP7BeANznE75naEhVc9j2dz7a+LPBu9Y8OFq4+odG7WHyQ4Za92nqX1af2oM/aLj9uUaYiiWrmKvavtNQfZADuPFGcHxwPXVO2oTaOneEn+lOZarMnosCnabhN87mCpjBphDSBCMQzZPSi1sItDNKtOFm2FZtENYhSHMDGCX+NAIuB9moQl9M3tz1zM/VnrmZmZmZmZmZmZmZgPZjnVv7ra/kfto7xt0A40NW+0f7D27U9YCPYEU+XaE4l0r4bxHgnk5gGF+v7Wcz7ab5dL7VEEYZnpDOwT0xPSWNTNpEtDEekZsM7xbds/cDAx6isJqvHqf6U5gs9py09HMFIgQT2ieoonqz3tPSzPSE2QVmLUAC+0pYDN0MMB6Ym2YjjM9H3AdimYFxMzM3TPTMz1z/evCeZPvHsDJnT6pv8ADbsKR6U07BhZ3ub/AFtWM6y3sC5XUWWFKL2/hTxg4X5ebP6BLfix/HNNKv8AYg6d5nE9SK2ehEbE7TAmwT0hDQIdOJ6BlyMq9T/SvMrTKbYdohcTuZ6ZMFM2ATsIWmSZWMTtCZYuZnERjFbpj6cTbMTExMTExMdcTEI/pz9bfD/wx7SNxPe7VdtCflbtdQu2m3/ffxfv+psd1T/7N3fR6g/xjifcfJVx/QIe6WDbp2TGjoHu05zN0BmYzQkmDpvwAcxqyT6UNJhSwTLierBaJuE1vx9T0GmtNX1LzAzbMOYKjBUJgTMLiGye5olc9vXEIhQGKoE7fT3/AK8fT26ZmeuZnrmboSZ3gbabXBVhitIncf8A2tf2qb5tT7krP+Vz+peTL31lf+mf9oDfoj7nHiOG5PlwIPrHS4etq/1ABKtxr06rsrxMTE2zbNkxMQsBN+YWOP3G0jUKZ6iGeww0oYdPNWjLX9O5sW1FPqXmVY9Pcs9UT1ZyHQwVMZ6W2B4LJnMUmNmBzN07zJEHQwzfMzMzN8Bz1zM9CRN/QTMsYxWMUwwHriY+ntO07TPdu96ZWtezU91v9+ipG7XeVmm90B/zKe4U4pq/0T/vaQgaWj518RLJWM2n+kdNFVtlg/caor/J9GejPib5vm3M4gllYYGpgVpfBWxYHtWDUmaq7fX1MWp3CUu7cx9KDG0ziEMJmbonc+m8VbNpV4FYwVGKCOjvg743RG75GAYRmYg7FzmbsT1J6hm/MA6ZhmJnbPVgLGd4W6MCYFxA03RjOT7RC4EZ8zdA5m6epM5mPoxMTEQYOo1OTZc5OqLqfVsEb5P09c6oWKk0RU17hnSjtYdugp/1m/8A6I7aBzs1Nq7LhHlEMHTT2ip2xu6faDors1NKbZunqT1ICZ36bpuEyJkTP0doTMwusevdHoYhNKqqdKxJpsDU6YCdieyjt0zCFM9NI1CmLUqztMmF8T1RG7wNA0OHXaROY3aZgaZxFshuG7pzNomB0HTb0++0GbRNwE9UdAehhmY4M907xVzPTnpwJiYmybeuQJuEOZ7umpbbpjweNdP+jfOSQxd2qpuNKHLSvUUoNXt2Qsn/AMlWN+nHv/TrrFseNKu1f1/b7dNKfbMTaJtE3ATfC0OZ7ouYBG4XMz2Lkn7ZjZgUkjtLG2hSWhIANgEyzntWrWEzesFk9ZYLhFfMazE3gg5gYzOYVxB0B6cx+0L5mRAe+MhexwGm7ED9O8AMH0ZmVm4dDgwKJgTtGg3QTbNswIQJiNmDPVnCw2mK83CdjNv0fqBw2Y81vA+RvmbzUewjpiYmJicQFgo6NxwFmZmZm6Bun2+0E0p9+6bjMwtMEnawgJi9D0xMTvOwm4dO3XbuJYCFSYK1ENmIWPQBp6T4qqE2KJ3mZzBkEwT7HsUco+7cVPTmekkFaQKo6Zm4TMBm7oXxBYYXwDbmDJHvz6ZMFREO7C7ozsJ/IYBZBu6bu+4zc8NhiuZuad4cw7oWM79czcZuMyZlpTlrdcDvMbjWcL5t8z8jxP8ASYZzOAT9AWH6dN83TE2idunbp3+jMzNmZsA6CHM7w5MCAR7O7eJPUTMP0g9DB0xAIeRB9AhmJjoIYYsIhAi9Qf6/v9B6YmOq/RXzaS1Zh41cXzb5m5jf0mGLyeqwDofoE0/z/wBBJmTB9JmTkQ9BLD2q5bkAZIhn/8QALREAAgIBBAIBAwMDBQAAAAAAAAECERADEiAxITBBBCIyEzNAQlFhJDRDUnH/2gAIAQMBAT8B5sWdT8R9Gi6+nNHzqH1f5/zVwS49D9yzPofRovbomntU/B9X+5/NjlLj0dj9VVz1OiXRp/sGi61D6r9z+NGNm2I/D4xwlwSOsv1f0jVZWZmp+JD/AG5oL7z6n9z2RW50akNnph0Il3xWFwvKH6v6SrOsLOvuq4m/Vn4or/T0aC+8+o/cfrhV+TbGPlHiXZqqK65oh0Il3wrK4LK9b/Es+MLgj/iNBRs1/wA37NJfaUif5eiJZLvmsKNklQsr1/BZeI8ZOtI+nk7Nf837NOPyakW+ucYfLOuvX8iZqdi9N8X0LMeCFL7drIbYdGqnu84vDL5LyyMdqLs1IV546cLJv2xJX84+SudehCyuhGp+R5s1ex8Hy063ecOkzWfBK2P7Y1hc1wYibv8AhIjldCJRt2bHZq9j9WlGkJ2WSjuR1ijTjciXmWK8ehZYvVfqjm6QhsUnZIY+MnnTjukU0RPCY5eSSp50vDH3hujvmsv0X6I+WOB1mOaT7PA+xLySKGh89KNsTxTKNbKKxts20Pksv10eM/BF+cOI4cZK0arenpOjThqSje4lDVr8j6eTlDyN0XZIvjFbnRpxaPN480WSdrCI95TGx4ih+M/HNDizazaVwrK6x0rIzTw42OHD6v8AbZo/gibe1n0n4DVlbSQ+MG0/AmxvCEd9GrVm4jLyf34PF0vSk2LTNqQ5JDmN4o2M/TNqwhdFi8o2pHQpnhkojgUaun+pGhfTaq8KQ/p9X/saGh+lppGstsixiXjjpxZWV5L/ALn/AIap8Eex94oofFcFFsUC0h6hubKwoHg3FlnnCI9DiiS2lljLaP1D9RC+4cMMi/tR9Q7nhi646a8HwXQuz5sY0T7FjuJRHwNjd8o+UbDoslJiVm08FM+T4FR44oj0WanRdEamPxw0pUeGSihxNion3hkeh9FPvGk0pecVYkVRdHllf3NVL4IrwJefXpvyWxoRIhmz5FldYcneELo2Mn0NWqNOG0nwiRobVCkmvJGO41F99FUzaIf4j6EvBpRd2NjEUUiy7Nq+Rr2Q7JMj0ImRHij5ESdF2J8ELrGoLEx5jleRT2s1b3bhO2Mux/ifBFkTwX5PnNHTGyXporhARMjxXQyiPBHwN7SXlCIqkTHmPWU6YtPc7NWPijZtLIXJ0jbtVDIpkTosXZJFjZEb8k16K5QdCJERcF0NF0f54I6RW5E/CFiY8x64LU2DnueHCzRhTs7ZLTFV0JVjxhHi6Kz2hrkvRAkRxu85RYzsi8o+C6NQiOSSJO0PMeuElYlWU6GyLFEfBjS7GvF5bL90CRE+TxeYnyPybkWso/pETI9leCQ8p0i8VhrG3xwTocqLvFJDKLpF3iT98SRHFYZERtP8njNin4IUzUI94mO+KHiWFLxh4SVFFFeR6bcrKEsUNj90BDwnXCOGnZTxu4RlRITo/UG75vofGiuCRE1W/g07ryM2+PBPK4L0RwuHxhDQ/A+SH6bN2GPrCxWUzebzebjebyTwxcF6k80fGEOx9c0UUUUijaUeM0UPNll4vNlll4eVwXrs3CeNpTPI2+aFijwWXhoXOvVYsPksL1VhSoUsvrmhSHI3DkbmJ3wvNllll4bF4NxZfBdj8DXoXOyyy+Fm43cvBZuLYirHi/VeNptzaReY4lxr12WUVwrg3jcWL0XwRRWK40NFcIL7MS7Pn+FfN4//xAApEQACAgEEAgEEAwEBAQAAAAAAAQIREAMSITEgMEETIjJRBEBCYSNx/9oACAECAQE/AfXDsXZL8yXRp9f3ZeD8bv3vMOxdklcyXRp9f3ZZfg3R2N0L1Xz5w7F2P8yXRp9f1mzcxeL8m6P/AKN4j16v9ilYsPMSHY/zJ9Gn17JParNPU3+l4Xi8PxbvDI9er/QnQneHnSq+TbGPNn+yXRDr1zuuCepN8MjJx6NFya59DwvF4fhLDGheqvuGhd4eV3j/AETIdez+R+Qk2Q/H0NrCfm8ORF2iRRRXl34/I4lYeUfJ/omuCHXs1tVfiaMoxfPnKdcI779TPgkjT6H6K8vkeXmPY+x68bHrxZpyUlxivS+DUe6R0aOru48dTUrhEF63iRCq4zfnuLsrzeV2SNJLaPbtP434C8F5av48Hzj+Mo+DdIj9zvDF65IgqzXhZZebxXi8/IyFxVNFuujQTjDkXq/kyvplH0+CD2SFznUdRI8L1PwflZfk8X4vMY2fPgvJLOrLbEsv5HNsiQe6OdXoXX9K/beXmA+yisWJ+jXntRdidHD6ErP49JVlizfrrF+i8vxsvFYg6ZH75kppOqFqL9Grw+Ctx+IivGUlFWzU1YyOCf8Awjtj2bHfBCDUsz4iLyfh8+F5YpI3IsvwvDzvL/ebLxRo/kT/ACF2a3Zexi+9iL8ZpNcktOPwbGRi1yyTTdm5y6Nsvk0b2841F9ovUiy8uSRLW/Q5NiixQKxY9RD1Te8PMkJt8kZPNllkZU7Pqw/Qpw/RqatyI8rCL8dWaSov9Ebs7HFxdkf+C3Ls0G65PkfQs35MvLkkPUOWLTNqReJTo3yZyUxQ/Z9qwyfYpNEXuKRtzWU8yXJDrCH2Lw16sXDscd6HGo0bqW1kf2Rn+zTluWGdPD9EuGby7NpFIboeoW2LE+y+MXhYZLso0xjuDE78JZTwsIeN2NVNx4P+FjbjHg3OTNiZahwNquD+OxknwV6tRcHCFJDIk8o+CZRRJCQoqsMl2fU4NPsujUnuZDvwllosT4Ez6iR3j5xryW2iMP2Q/InLahzXZvm2Rg32TjtIya6IztDO/Vqv7aErOmMiTyniZFWPgfXOLwyXeNIkfJAWZCw3Ssu1ZCmhqkU+hKsfI+jU/If6RboSTjTPt6LSHqJFqSHXwaI16bzRqrlDIk8rExD/AOknwLLH+QluZp8MkS5ZAjlixKO5UNuMaNF0OdiRJbeWOVsQ2qNTaQVn00bXEUWyWnbFp8ck3XBsTRpunXovymrGRJ5WJiGrO+DhZZVyG9r4NPlkuj5IEcy8Nm42qKxGVE57uCXRDUHuaJJ2bpdFTEyQm1ySk/gTk2cwE+SMvJ+iZEnjaLExR4KbGmlwTWWfI42aRPohFyZFUxZl4RlRKV+CGkamp8CfFnBus2yNO/kd3QpG9fBuUuxRXwKPumRJYp0LvEh/iW0KLNrsrDP9D6IEuhdkBZoryvKRqcsjBtGySFHaxyG2+UdqzafS4FBs0o+5uhkSQiz5xInIUmf8ORPLhzZO0zTJdC7IirxYvCsViX5H1Eb0O7N1KjiifKNrFO+BQaIrC9ksUUNXj5xI6FJUbl3jbXhJJkRqxaaEqFlZXjZZuHTPpn0xsl0adN8j74OxqjTy/B+h4eaPnE+hNJH5IRXixemjaV4M5OSmUzaz6bPps+kfSPps+mQVYRLwfqrw+cSEkLvzZZZZbLLLKebLzRRRWKKxRRRRLoWEP30bRxxuLOBLzY8WclG3FjflZeb86JiF/QrF4cbHGsrzZtFA2igbUNZ7KzRtKKKwkdm0orwl0R5Ez491FFFeG02G0oorwo2lIZ1mivRZWNxuzTKzqPpYj0fHvoosvwvwoo2+2sWWWX5X4zf/AKYh0fH9KvNY/8QAPRAAAQMCAwcCAwcEAAUFAAAAAQACESExEBJBAyAiMFFhcTJAQlKBBBNQYnKRoSMzscFgY3Oi0YKSstLw/9oACAEBAAY/At1yHtH+UKTvhr7KBbT3waTCvI/DhzXIe0f5R3y5mi45nfjeyzCyzPsKIZjbfLw05Rr+BU3RzXIe0f5wvvS0wpPNkXUuM+4OzDuE/gWZyjcHLnPATmzMJyG9AUHmv84T7Xgn680lrZA/Ca41wOBwCDckbRvxcrhMYOQ9iMX+cbfgJDDf2Ffc0xIwOBwHNcgjhldzhi/z/wAGQMG4HA4HAYU3C7aGjQswEDeKCOEqvNbi7yj72vsj7qqgKSgm+cDgcDzygjgMIPMbi7yqe88I+yPLA6osmY51FmOATPOBwOAD7L7xogt5xQRwHnAlZXctqvg7z7z1YkyrqOefdjFuB3KLK95I5FN04BHAY0UHlQVVcPvOypuQLqTzzyhs8gka4V3sj2A9DyRiOdVRjOBwCOA3J981zrJ33ZlvKGU7hndg8s+3qhvDmyb4UxGygQMDgEcGgalFrvVy3Bxh2irbr+AwLqRVX9hRZnOEdlcKxPhVzNPSLoZmFnlUeFQg+Dz4GAQ9hRS9UVFXeOARwCvy8zTBWV0fgLs1yKKSnZbTz8zoYO64G5u7/wDwuJ/7KWGSKuHTAOn6qNo8kYW/Zesrjhy6Hvvy477UOf2wopPIOJwHuMouoN/aF5EmV0IsV/VeSpZQ82P4UDj2il5k4nKfVQ4RuNeNEH7Gma7ei7dFWo/kcwJuFEeZJUMXFTeruHE+0urqdwOGiY9vqPtCI4TjCvIPLDWiXH+FDKud/wBxRrLtTy4xg2/xywhhMSnOtPLoq0HJ4VXAoYHBs2mqZ9wPPsKrVarVU5PQL1qb8wThkZrqsoULibKhtjv8IjAQJJoAsgPE6r3LN8TvSPlCjDvuHcGzOzjatsRuSoNenccoIKvIoq41VuZ2RQwPK9MP5A9g/wAcwl2ioMTtA76Koqsx5EDVHa9OFv8Ason5/wD4ouKkr+Sn7Qr6IYFDdhB2bWIUKNRUKRryQhid2uENUu36lUV8YO5woA4H2Q9g/mdlRDKKqDQ4cAso2g5BOpoENm39KIGlAjgB8xW0H5UERg7A+U7H74xF0VKBCI+o5I5Vd+i6KuFd2u5LUQV2QXCqjnD2EYzujiBnEBekLOxv0Qf1QefC9QwaQORs2/VN/Ws17nCepUvoAEQ1wMhQbgo4HB3lfTBrgazBC+5L+DHwhyRvV5PCq4w0SVBFeZTDiwpyIAk711depepU50xyA4UQDsHR6Zsq0HTDLtB4UlGN97ughH9SefphsnfmK2wLQRRUBY7qFxHMHfEmP6hFHByajgDiV5CB5knkQLqAqndDwo+6r159FVUVd7M0wVJ3AFZWVlZSOaGojRHeFMP6V1lc0eVxroFJqqKtUd89yn/qWaJYsh9O0EtK2uyPrYcwRc6nAF6j9QnHZmctUQ2zm52f73D5TcCN0Ij6+zoplV9lXdoodzG82g3cwUHlVxMLjocJim+0dQUe9U3Zg0+VMBu0BZtVxii4QGg2TPtLPSbqNn6mnPs/9hHL6XVG4PCKBTghiFsz1GX2gcRQ+0oq7sjlS5N91mYKd1xUQY6ygrhqtE0m6zFUWXfEXBkJrG1zWQeSCGiBufdhpz6zYIbNx4Gj90XjhZpKc5lxWMQvojgDuNU/K4HAPI4TrvUC4uXlJrFvbUVeWMKIK+F8I9q2OmDXDQoHCYX3Qq02XGUWzRUouNsbwW2f8I4AqbllbCTonfqwCOJGITUR1ageyyTw9N2TzYaoO73wrjTm0VeWW4Ular4l8WMNC4nqjlDh7C6zIrIw3QDzVS4oObpZZnImLIQnTvM8ol3xuJUzvhvzFeXYBeSg372HotNwg7EYN8oe7pu1G4Y53CqjdKnePWfYy+yjLCOqjROawS4oOIss2ZAD0NUZY7p2zfVsrJswa6rLcKS3h3iVsvryNrtdGjI3/aaF9cGzZSDLCtk7XLgMSUT0AOFAq71N7hHKpjmGNSg57ZCp6Qjv1HM4VXE7pwc3EMGnOEqQVRUXfAgWXZf0wXO6LM4XuoyhClMDTd+qe35HkIz/AFApgt7Hdhuuq2exZYmE52gwKcSsnX+Fw+ltBgMCUU/xCbPMoFXnXXC1cTv2Xp/flVC9MFFp05lFUI+UN4OCquG6JOPCFMcyW0KawhEgribJQz6qMohFo64V1UtorVXnCmFsNvs/mbmXqpvufowQPJROrsQPvK9gobRv+cGoYAJoQ7uW0Z8rz7epXC0laNVSXL0gLqqc10rhVeYRphZWxsqbwwcECi6I3wFCBNFwtgr7o+nrgHC4QfF0NpsfUTELj4j2X9T0hZcoRzekWXDQ7pIWwfoaHfum7Nia1HHxgMOwwnqYC7NoFtfzAFUVd2nN6qjY8rid+y9P74W3KbxhV3jyJInfpZX5bcHcmQ1VuoNFOZFzRwrK8Rhkc2QhtDQA0GALfqFOuFMIKurokJkXDf5uv6stdqvX/CpK4WKjVdS4ovOtk4/RAYxhmKoCVTZmFGS6mCMtG0/lZW2CBPP4WFcVNy29TcryKbk8yig85uDuRXA5U0azg3LomD4kHauTXgcUwsrhGDQ25FVLHSVG5GGx2fzuTvy8Q/wi1HqMAQpFjhkHpHqTj+yARK4WkoDIcxXG5rP5KlzZ7uQLxGzFm9VQR4Wqquv5Sg9npcm+eXZWhcRXpw+v4Fw82N5uB5HRRMrMw0Kz7YkkqlQVLXEKXGSv7eZqc5922HRVv1X9Mye6c910T0Rf1XDu7H8rCUxwbmFZ8JobU2X9YwegVGBWTmfKaLJs/qeigJuyF7nDPtPpKhnA3qqyT/KOWNmO6zGXuPxFf7RFaarMJ+qdwgroUQtkPJ5VVb8Soq77cCgpspuNzMalWwMpp7IMFXSsxOVNa8UwzbPpxBAFsN1WbOD4WcLK1sSoeN5nfZwP3Vb6o6afRRrhwMMdUS91ToFDQiXGgTnuuVA+qEhURMf+UJ1V12upz3t0XU6yplvYq4ou6Ljpwj2Y5XZSN+26ZxPuG4FNBwIRGMAZp0VoXAYcgdq4udg4hNLbRhS5Rc6+Di6uVcTQg5gVFXd+9cPT6VeV/gqYyRq5TH3ru6/0qETqjLb9NSh95/ddcfKFJByrp4VKD5kYF9V+ZHoLIS7L3TvhGrlw8LBqV16Sj6QfCpBqrrhscK+xHKjmvGB50CpUOEbgC9K9KjEYFNxd5xJ+KUSmuNgbKUawMIYXfRUKzQSp2kgJuV3AbrgbCLdpwkKlm7oAqSuPid06IxCOWI6rN6yOq8LKTLh0TXEcWlbKrKkwG9VTj+0nT5AmscZeauPRZGjKAhqqVrWUdQhq5E+hdWHVyjQL+1TuvUFcFcbYwG4DzxvB3Mvu09gHQhA3wszrKlFlOBTcXecIAUtdBWXaUHZWlAtTWipF8GkXKY+1YKAFkA4wSgGVcprPRF/VZmoPVFVS1Z3f3D/CdOoU5VGlohS76ALL8AuVJNFVsDUBFzT/AFDST8K1/MTqi+eLaH+E7/KbCiM5mwROnyprelY1WY3HVQLKWtJhcJ8rhr5Q07KCENmRdBosMaH2A3SQuKgUT7cMJhZmUjl0CqN1u4U3F3nCmDWqgTSw5ZMUUAJrm0JusrhLVSjQooVmed2NF2x/wmu6LPeRRRqoHq69EALf5WY+kad0H7WewVGfVVqjs7m4hU4VlFXHqiG8PbUoNY2nXoob6zc9VmeJ6qCKHRVALQuEjMegUBhjvRRmaPAlf3HlfFT8y9P/AHL+3/K/tj90HMaGxeNfYDdLRhxC+vsDyIc6RyoQooIRjTGq6hUasx1wKbi7yqITdQLlcT6puydrYq1kSNFnLScIYFLhRZWCShJELMwyhAFUHCkqgmEc4sqBFaVUxRBjj6USfov/ANVcIJcVn2tSLBfKT0WUfyqGmsIB0N8KgqTqsw4ugOijNL1lbTqoA+pRy66qGCnUqdq6VwCOQUzxzxuzMBZXWTWBRHPcfZShGBOMlUwGHZWxdhBTQMGx8CnMm7Nlc18CGU6ojVPzWhOBubYOLll2gNOiECmgVQget1w3Q7q8Qq1XCcpVwuOqophcJ+iNMygkQBVoXyjQIHJO0Oq+dwueiyhwLuq0WUcRKnaVX+Apf/7eVsz2543b1Rc66m67b7fuQRTinkH2fC6FxGccuaiGBVN53lUVVm+FZi6iLhhIUZRPVOznicswKymg7Kiq8ricThW8URlF5YYxB6oRUTUlOkjuV0A6oGeBHhMA07ou+HQI5m5fqgK5P5X5Rc9UXXcbDorydXFEN1uUconuhWXuVbqGiXKbu6qqph6lcq5V8LBekjwskh7R+6kcs4jcMojZglqcXCSNCo2aDs30V/wXNvxNMIR77hcXZRoE770TFlaD2WXInM6YVKDRqorPVFvRBouVEnMpc8z2TW7R+ZumD27MSJXpUOUuo3ohHp1XY6FcMRaq6H4YVoAV8wHqK1LjYdFAiBcou66qi4lmNhYo7Q/RUuup1Kp/Co1TmXqV1xDfPflnEbk/wuLTonbRpyys7WyFlJoE2kN5M7tPancGFChvEojaOhZWVKBFkGO1FVGz4iprm6IvDJlQ4Rg3CYTH6LNnEKWlNDTUKKeUDqak4Ny+qVlfGFf2VYz6KJgK8dFplN0YFVxLoFLmrLPeEzZtpn0wgKXn6KgwI61xrvs88s4jCEEIGqhjTmOAabhZj1UASVPNPtXGdyFAwynGM1EMCAq3whriFJqcAOqAFk1zhZZcoC7gqHBErNhQqgJwgW6KjU7a7TSyJyhxKyOqNEeKD3V1UUUldSqUVaqYKzcVNDqpLZ1R/KIXZAa7jT33IO8O1eTTA4jGRosrl95k4VUDLF1maACNUXOAc7uiGWQrv13j7wborgSBRcIUOCDRcriecyylRtGklH7yjdFwHM7CNVxVlUFFFgLrMwzCblQdsx5WVrarib+ya0VPVHaF0x0XVFUJC/uFHaPk6DC1R/KNCUeI1WbQelNcdBmKLj1U6BTuO3J3vpya4HEYFEPp3U/CFIcDSyiaKJouEwpKrvVUjeOFFX3xMw0KryW9FEJzW9VmcJhfe5QCxSDRU0wkCVDtFL79kNW6FCTBWVplFpN06TdNGbDaAYGaoDLAuqmp/lBq7lQE1o0CEpubiHzIcRqVMi8FOjir6Tonx4CAxJxd4Q8bs9dzzyziMCtO6LmDh0lFpHErC1Vme2Z/hOaHcLdU0E5moN2ah1d2ns7q6vjPJkcglcIqpBquLiBRawROpWVrihmB+qhoQam7Rut1OZNawzC4WkqCDKzFhhVVCpyU6rO01KDtp6omirQlE/wgNPhR6NUovNmDDv0KOmkFWB6og1y+pAOdx6LZtNyZU743J6rxj2HMOIwlw4VlyjLCyvoBZbXaUDidUY9IFYTfunENdpKzASpcg5sAdVDRQYXV0cbK3JgKbjlWwpvwjuRjLCof6e26doRVOkWQOqMqdBi3LqtmTdVTgy0pgdacCyKSg3NCcR+6FJA16Kp7lHucJI9RQoariNqqthVRWlQV6xxahWsPV1QHRuIG5VCG/uvhXw/sq08YeVCpUrhsa8iTuHEYOE1OiyF5jGWqXYUUEz/rC2NVTCFflRYezpyRsxcrgnMuOpQa30lcF0QRLVlYIUKANyGmizONQhs5uoATct1l/lF5RJcI7K89u6rAdFQn+IwA6oNqAOi9V7dkbFVoV6sxAmOqbLBP+FUVNwn9qYDzyuyIVNUHJ2z0PEzfsqTuHEYAPHiUA4VlZmUIQO0kuKdngmU+Yvr0RLbYXQcaxu3V1M4U/AZ3JxjAuUqMaiSvvGYh3RWMr7x9ypQkVUGAiQYGq4jbRMbN+mDejao18rTwvSMoF02Lu+JO6ONIRj4REdE0B091tPODUV5UDkNcmn6IhB49WzP8KRY7lVbGmJxCEoD4tEILnO0Q+/EBNqnZLb11dXV1dXV1dV3L+2ncjl1O9QrLqd2CgOqaJP0U3IXbVW8lR8owftDrRAHilaDp4R+HoVI6JsDITdXEzSE0tFL+FtP1YBHDueQf3R/fDLo5O2fy28b11fcO5VXgRVT1CDJqoDjG9fkj2dN5rMGjuh7CykY1xsrYZzZqrWRSFeendGDU/wAKJt6u6c7qcGN1hekoR4qgIF6pzvT1VCaCTOqFh08ps07J3nczdV4xLXUJ1RLLbuX6YAi91s9qLWPLO7naarMTVScI5w58DGyqN6emDcZ9wxnzFPymCeELZbIHhYF9pd8ICc/UinbBrepUXVxEKrfJQpRolM4pzO1RzVrTuiDQH0hGkU3YRPJ+sopp6FbTZ/LRMd1GMjfO/T2AhVVcbcii4jyzOE+6JTfypnmVtNp1dlC2x+Z6cOgAQX3h9LP8rtaFmy1e/Ktr8uzoe62bbZ/SqiSF2zfsjb/6q54RgcI74AclhRRU/Ns2uW1Z8m0PIpu2VsJ9jZW3qDCvsJ95OgqnOOgWbo1Mb8ozOWyZ1dVbT/qJvhM2XytzOX3g7r7KO8p/59svs7V9qjsiNPuphfZ3AcRunOihFENwcrwi7vGGx/6K+0/qH+PY0KqeeMacufweOpTz8zoQ/M5O7uhN/Wm93ytn9F9qebZaJjNchK2DegWxHXaytl2C+1O6uC2nbYr7OehC+0t+WMTgXdeUR2WyHWXJj+rih+XZhq2r/meeZQ4VCqOT95FOSI5NfwuVLbAfyti0dJWyXly2jtGhbJqaPCc3uAtt0Y0BN/Svsv6itq/5GQtt+oLaf9JbHyF9s8Ibkcv7vZ2HCFsdmNF/zH2HdNYNBzK7tCqnejMYVLcgbtCqlTu0/CWowQMrNU0tFCtmBaEX9XErZuPzlMH5kwdXkrbu6vW1d8rV9j8lfa3/AJoW28hN/Ns0ydDC2jT8UoYjmO2puaNQPwg5W/7WfXTtzrK8YWVVG7IFFACgqioqjGituXV+ZONvwKTYIZKjVSzgAsAmQ4jgTWB0DKg3ROfHpC2W0fYzVOA+aV9pMwYX2b8rSU78z1th4Ww/Str2em7TR0FbRvfEncJczMCjltv5GU+Z/RTEQIaOg9jXCihcVSqUCiJWbafsoCpu2VlbGowkHlgHX8H/AFmMdn+hf+nChQYXcIsE8AVdqpN0BWjcq2Yae8YNOYQG3W12YImSp+LZlNc2Zyw7HzzHDvz6b3fGiou+F8bblDhXlUxr7KnOrvsb0GLP0hHwEcG8gtBob7kcw+PayVAwqoaMbHDjVOSHCKdUSdcKKvPvu1xuq71ucJQdi39ITkUUPHuBz678qB/wDtP0quI/SE5H3TfPvP/EACoQAQACAgICAgEEAwEBAQEAAAEAESExEEFRYSBxgTCRobHB0fBA8VDh/9oACAEBAAE/IT4bzuXiDbyJRmQVzNhjix1NuXU1zf8AcqLlkZSWVQ0LiG6z4iGU9wru3n/3KAt7gsydP6G8OQJYylw5TThjK4uIxNI7hr4TWbRsmGZtGhNPiCqIZbKXqb5smr4Fv8B6PjvxYb4d/AbWJmhwRDh18B1NMH844vqGjjAA74dpr4v3Ecx5JDGfntxp9fKudHmKzo2P/gFsVMOLj5kYNkbw5DYg5g6zTgViuZyKjSO4a+EUzrChtKPlq/XCZalXeb5smuafqKc3nUsd8oqQY5kjuJVhlhZFZfiHU0z+yV5Qk4hoUv8AEHCEa057+PkaTCO/1TK0JZgv/RRq3k3hyGxFRMUUdODX4AWJpGacd+D7YA+Y2dzXE2aI+L9EtY2zbNHxAeX0fC9YLEx6tqzidTtivAQFHDExbq47Hk4ylTBHXwnU0wYfcUQlY4QlBuDsGu5cHn/yWBqrP6py2wn6m7DXI2I6lpvNeDWHNLHA7mnDebzCMypR8vuj3KNO2alqDDCO7iaOMu+qHZ8h6PhcW28M3eTslTuXvUZwEb3LSNysfEOucM6wlY4C8HEuwlrLjX/8DDI3nf6gOUQrgbMtTHXDJKjg1+BacDtmkq0y2wAm3xNeO8wDW0Ux2wlqywBo8Fs4BrxtORxdfkd5/dzBswLCXvUGnEiS6HEPwDrjsmcCWrM3IIuy2MEIp3/+bscqYNag3xKmdch1RwasYOBrx7M0lEawz8hLgG2VwybUFFYuCQ5LwmzjdeFpFV0v2cDjj6LmYCg6A+Pef2zvgrFcNXuMIrwzJhweE/AuuL+HNNQY4sR7IT/1wJSv/GkpEw201zqF3gLt4O8eATrx7M1hhmfEfHOjqJffKoG5gKEJn/DgmGUt/G6zXy1+Chv46s/vnfAbZ/ImlZqN4KVtMyON/C/Bupuh/bmk3ce8QxBWG9uoLh8gH/xdlqDEGepVNO//AABxNXBumqBBKCXPF3mdatVzAXzHymbH6EyKlLYNzWJjxA/icpq5b4LIq6HzHom97mia8aTdD+0YN/HZH+b4jW2fUKm3qZOBJ1M2cbvGbp+8+8oJsw7L1CiCtmZsKUwCvgSkpKca8G366rdSltLrm7lzINzL6g2Xlr+sDiaZpN01zSVkvfjIMYQfEGbHxFCVWobjB+4ZDFTBn71P4U2OFm5tibFSOEgEb6Zq5aTbP8oyUIx8g7ffwKr+cP6QXNSbQeyzQeN34UOdWTM2Yxm4mUmobmS9wZ/cqUhDjeHxAcG/xBWgt/S2kEFDKJKlRCXN4xG2P6u064Cxl0ZKaIa4DMa8NLBPvxCSQi6+HepHRhOBwQlHcv7rhw/PkDhz93n8WbOFtzZN87PgdJsn+cDOJCPlToa88r+2Et5UXfbL/hxAo+IqrZHpeEHxqzaDhGp/dNnEl4ktofEmnyKMercFL5sr9LYAdx4yszKY9vbfwC2iVlpP0RHiaeDdBjNIeMY4u0qNOSI3cek35lzRuAc5rj/ymNyJd9k/iRZ8DZmjN8d/AaTGCiNb/aFUSsW5c4Pd98EP74S3mhwu7UEs5gdcAyTMgZxvlVpTo6ExrfUQSrAzUqGswIAY8B8Tc0m0CV+sK3LpnXURVV2E0sKwb/WIOoflwRtpfaUlu8XHAZCoXRVouK+kD+e1Nf8AMENoyji78M+GqOIqiJ98dSb8wgX2hSJ8D2TG5ruHAXKtON5zdCC7JVKR+pevEhus/E4H+jjdKP8AeiRdpXBmZm8I+U0pSO5XL2eIkaYmd40wgg2X5hNJtD9e0cNMEk9xARKCXKsl+sy7+iZ98+WOv9UbcrxgRwwD4SXHb6lwvqNk+31S/NMp1R8xhdOsyoAHlw/vKas2jt9MO5UYOLqazKQ1XHUm8MnKBWGAhtm6YiPgHh8e3jYxlpUY8iNZ/UZ0k6nMAPnaZ043nH+9HBKJMvwA78e35BbAjRNzGqhNDr4GAuGLjM6Gzg3w2h+uwotM9TGjeDqU4/wNRJeXuIij1+oNJb/zPiFq10dEvV83j6lkYYqA+zhb8vgZArumWg932jaZe1MoNOf+ckcOx0nc04OuDdx1TfgxmiH7hK2IlF+uMtRcPTwMvG/AcgqP2jNqkB1mUGpmALZpMEbVCn42qdJrO6YE9xYcQcos+T249vzRGCVXUyTCHxux1bcZjlRLi7apRN2cHDaH67tDZmNVQCU2XEe1EQb6F/T3ElnR8s26lHnyfUTLY/8AlGVbHeOp0SsT34iZh44qeSGVMIU0mmFaU5PPz9RceFEV8rqm/MmwgC+5QtQBA9JgwsuiKPgPV659V4Tc8qlULYFnAXUBpzUl1mM2wSwf2xFUKfgTpwXnH2P8CY4EOkUrOb+d7ce35oxcDmy/cwf7T/qwZf8AeGLT8akuaQWKPbo7mL/SPL0N/qLoMZmQSFaPhL4L9xzDmDYo/BS8fMG16ycG1w9pn9QMDc6TwyQoI5vW5p9pX8YmCVBZ9JV/hPLxmD98JuwpYYnfiZW8T9wlXl0nmZ2sFr/jUr4+XwE34iXUs59yhpdEyU2x54NIRogUfU1K5SGcARzqKK8QXEA0+MEywjVwduWZGXbmpZiimYeBnEulNf3NPBsm3ncW6vMUmMYo+O0c3/mQkiagQZwH74Wbcb8dZeQgKgahVfqCbs0IMYKn2IwXG4YFTBFJHSh1+gh7lidE7pC5O/8AD/cQHLKRlTBgAXWIGkFklTwIuD/qJj6aju/JcqDJQKQql3PcCl0YDHf/ALSABoFnxGJ5l24CB9soxs4m3FhNAEJazI4jOG2W6gxjlgHFiLjwBZ7TMDEIgCmVwGmMdLgeQ4j2yEuyPDg3Tb8X+/4NMPF/mcSxLmPKa/niLPGh5aypIJqVqGJ6r9RPO91AKcShHV4iMSOxgOMxf9mY3Hr9DEv+q4jDnA+2dNv4U6/ZFo/LGo7gZhnKOf4C47L9cawPuBR6Qcn8x7+Mz+KHdTYHNRKCZeiC4UsD/kO/55zZFUbRtwdoqYQtEPi2zbg8FIOurZhrM3nHidDMEeEEI3POI9hpHLeTKWiHmgNQBaV3Jnid5mVu5QMygIFuJlOYPqFFoLcHhTfNvxc7/g089/MhjSUTfNPzNZWOoZWeGkwVLH1Exenvju4toD6+KOIGQ65FvSwuH7Uf2A3B4a9pgXzZhr7tZmEKxU7+FpaUymWRraUvobA4mCkMh93B+yQIv9tLD/FDL6ikzX6ZevhmBfcdRcX8k9X4ldtS8bxDCXwisPqdJ6l4vlL10Nfhl3B3TeJO3E8IMaODdEt1RMEUaJZgm4Y1yJAMsVag3KB4gnbGtfiJeMB1PQTe+KlQUWKncsGY5CFM6SXrEZeGFDWKthj90m4fio38GlJ0Q00lJNfMYF8QtdH6j/8ADwllRhFfAkKMEoeGkunUmE25voVea/QRBXeZup1cc4mJ7WEGw06iygWviFLFHaDbRUr4V8WMx8jhPKFKZTw4zvq/nCaOlQwmRAWRC+pLPNWnlMS1R+SfvMzemI+ov3ov4TYSheLjqTD84dfUOvkiwINPk4d3B+GgokvhQ5xmZlhDiVDyQA5LtCVFZdFSTs6HiQJvgEdTI3WE8ke1F8dz5bJdqYXqB3EbQU3MCFanuCHh3iXreeRZQB8Gb+BdJ0xNpauZri4Ryu2dA/aOEH9oV6/tDGv7RECuEM8MozQ1NOKkbI8e4mKQACUxav5U3IHMEYhB94CElrFWxon31FVK1h8Rw2z5h81PU73G/AspLIV+4/ZIsHsyxMmmzCwxivRHcDuvwiZo2u+ydo04BcQubdYfWFe+kyL+ISdQYP6osvxCLAfE2HyTx9xhV+6HC8g+ng3eL8MfjmjZC7CJQcKE7CdhF4NkuWV8DwztPjUqVzq8JhjUqnwxsZ1DCSVDpYheE11rzEHXwNv+DVCQAxn87goDDUcaHBkgQTlGrwrsGJgx8AntJg6Hr50N7WHQwLiIuzqU9mCV6TPuVLcGSWh6i95+zjfiqhxP0D/M2zxih3Kzsr3BYqkTqph0wKghvGWXanINAR3bwRRegEUIY/q9cNE6+2bQvP2OCHA3rhwfuw/kv2QTu4vwweODFiOGYA4UIBDDDPRcHvMErwkV1FXfwqVKlSpXO6HFcPMjuUaBu4YjIJqfxtmFHHI3/BiJfapgHELF5mE3E1FH9nINoYKyCCH6pVEe7cpTvG2tdy1ADyy14vMLZl+NS/VrbCJKLhVlY9y028zbXmb8oglX/RmYEulr4YaXYG1JvfFUS6sSU9tXqeYWhosAw2Wd5WL/AKmf5TGXA8DqP2UX2Cp1eGOz6nf7hv7R4/8ABpiUoazrD8sOs1S4NoBQSqgEAbh6MWwzLKDcSRHqXyasO4cVzUqVKioA3znXBppMYSzdzSJGHMqjlE9xCOAqNS7jJw7/AIAZtXBOMQZ+jMs6GZME3rIdREdkBg4hzQ2hbgSv0yrnQLpGApeRjcJEDJct1C9Ew57qY5vojclvRLN3ee4/Te024RfJmBtSW2UUhoFfAruAJQJdwH1C541XpNRN52jpnRKr0ZJ/bMdn1P7p/RB71/3H7aL63K435jBxZbDdQAiCA7g9ce2svCgS0qVMXLPLFQKSVKlSoeRlBOoeTm7VOb2UjiWcO2EIr1xUqekaylKGMMbgMGCLWItUs+DVKe1gANssB0QcAPpn/Vnt/dFGX903LfzNZm68sUXk9EU7fuYhnp46RhEDUOf0mI7mOaTvE3pZUVs0sEugHcoKETGIVMBuogDeUZ4FRvo4m3NslkoXWU//ALifL21vr4iExfdX4Msdj7Ju9E0vURxNwbgqc+Lmys/eX/Qw0B4an9E0/U/oT+gfvcFD4xwbxsUobcwwmDgRmEYGM+p7QTqeWBMHEqVCzSkqVKgnqHm88aZE2sD3KDhAFC9WR2nbCVuYbSX7mbM3KlSoww5hnSsF7gWCah5cGOVzH38v12z+bBzdykrEEFKMvR7Oadd3iG+IgYgz/RBPqEoIryS9j8pgEVkJVTFfa4jBI7t7PMou7w3FDobHUSeUKYK8FwKvtXygH6JX7xX6Afz8GVK4/wB+o9ph3qubcO74gElQysHqiNJHa96P4Zkq73OzzHeb+kyfVHX/AN8cvzakBAEEh95U3GsqJRBMDuHgQC8sAqgrNuevj9UsQHfFrJokTcwBud1ppJcGlEKYV1KMNaL4HbLl1EXKDKvUo1KGyEqVK4KI5udawhuYYZq5RnCUUysYM/uhNfE0lZSo7b3xdLvJz9mDDfBEFU2fohwcEzAsYizupkaMrjfZl2EEjF5l1LJRYrV6g1FoMrowUavZA4npxg48/C5joHm/8TAWn9wyRsHNdu36lf8Ayz8QxKcPSG4Cg/zFBtbX+Jo/ebfZnsNVQ3mLLnpPElB5/NQa+5kosTPyMT1JEXD2P2YB1BgI7SdYxPLiBUGgQig9xfQTYzgeoOG5BA64iNETcwEwTLog25sDbZN615Z0B6jIZe+e2dssuBLkLBWSKYX7iuh1JFyqBGVKlRDGsQ8kJ7gG4hxnUYHjI0gBRKOAlkzeG1glTemaKsNtbHmaTB2VH6CembPDW/mnaCHbC2kIALPcpbISuiD2Sz9Vr1KbDwqVm3tMBAYWhZK2UuOSydR32mky4olgEYXI5QFuqf6mY9Q+yJm74vz/AMxHkfgr9TFeiGA/mIMWLS5zEJP35+0SCgdrc/nMMN8x/wArP8llGHJsB4rfhzDjvJfqJZYETuCdQmq1PVk2RD8TwQO03DC6j+4qeRgSfUNY4Fj+Am4A9xn+qmqgPbAzQJ7vOyeZu4AYDKmM7J4EsEGtgx+oEZXCohjXUV8kPZgMQYqKlwbNkWmrn/Rn/Rj11UpkhTAi+FYmKb8RCm3LHCAJq4IHYzDi3j5i9xxC4J97iu4aANJuCWAum2WTeuQ36eEQ6rTylnpAIpisI4FH1EpebDzGlE9MMSoYQWEpqGWyalFuE/JiCkeH5a4udIv8z8TDZ5Y6+02wLQ6irL1DPmWaBMXAXl3liODJSIF7v9kCd4/OmIySGMoFw8pRqB5hfSJ5hNwQSEA3COMxrdRH3Mp7T6gLLtD9J1K8wr+sTQ39wIf4IBrho3O9g/BG6BvjIvg8uBuP7hKzKEl89ZLmId3AYicKAVQogdkdzknY8QQCTMDCe0tNy17mDNYrU1JpNZtwfx/0k+tlDRDuYiwhpfzj6t9EoDjS4mTN/cyqBfqKFdfkhCRmxtO5Qw20eED8DMIruAgcjgDIQy2TUcazQfSoBP0Kxj5jD5iULR/M00Te1+otnUGWXIs/tE8V6cSvHqGs99R0fyxBj+IAg15qJqw+CUVH2gJlOz6mxDb/AHQQRE9sI+EzMXBEs3CQYd5AdxXTPIyyA++HDFGKobQDGEKBBmHCgm8eI1GJ4izoqnmftzuhwwCNzpSaYm/TZEVbqYS7m8gDmK5bG8SxFOZSDHAwYWNqo7HcOEGWEvjaJonXHrDTkdSgvUf0WUGKfSDsW8y798IYwRsKYUhH7hf4hFBzLNkDR3L5Rd5npNIYjvQuqmOcTs2fcNRVpl7Tc3LifY/0QYpsfQZQurcH+JR8x/HH5EjzBWss4B5LtefUQLuqj8hLr9gmFR9EuXrSpf8A5j+Al7i/5ohknr7/ALSnRU6EBF277XU00/DG5b9g1Bt8hWmHI8xT4lrgogOAIrR13GGtjGWEzw57nYH6jeB+YTSVj3GLho+uPqcIKosQMLdwhkueoSiX8c7Jsjq/uMXEHZGuJchHSFOAeSUgkhBDH2qVZ1NzLGhLVQNRhDDiGUvG2EyoLDMW4DpNZpNZtGKn1RSEtJjun5sG/aZ4h5YrZIUTVI8RgNsYvqN7R4lhydswV7S+pWIMMFfwGoDwAMQlNgzPF1cf5m5sbEL2lxfA0mrd/wAZBIkwh+ULlPGu/D+0FNkHQwO2J/0l/un0YzbP7f8A3BAKIP8AxPUc/WYaE6Rix62WBluPdqY0SF2LYXf3wEq8PHadmjLDD9TAfhY1NUKGaMTtODuDeWbIf5JxvhgOJ1EdJdMME2IS7Q/AlPUwg2gqlD9wR3ix+o5TPI4cdhKrm+d83TR++K+KgamMMQGyXAphlaDPG535qrySq1G85IPvhNjhB2hviaOG3DU+qNcJ/sS3qL5l0V5D4IZCPfUAKpBgnd3ohEdxfrYo6gkAdXL7Ibs1x74g8giRxoMHaaoK3TGoOyGqFQg9yy0S6RXdQES9Db/ZD7RmX+Iofb6LT+Jnt9oy6YuUF7zFEFChT0yoah1tlazKHmZUHuU8itMBq+vqAcef5lQKHdZUzgkcq/3E9xRmtfiVnpDZl9sumLShBctZbNrOy5mk9+GLGrHWpkDX/ZDJ4508TaDESYoIxOA4lTbi6fzYI2eV3L4LiZScRQww6Esk18PfNX7lTHtLGx4P7YZoVdTTGYNpRSYfg25tuLbEFATPACKSysahXTBcxjBvjofGEstDopua4DhhJ6qeb6x0RjbvsYqtphmAO8uIFa1URkhcbAYYckJrOi47i3tiZg0CGCVVh1MUlOSVijmYkmBKzt7i1mHsgr8o1p/oZfRaf+SA15WqpTBeTEGNq9hRoRaMc4XiUlZavLwESBXmDXi+4lmHx3K2ADr/ACniQ7Q5Er8rC0FXakNRiDfTi+yD3NAWVl3K0CflUByGhkv8QWgDdYRU2srIZKrnBKdDTcspUzOEqytmM6ZpA4gjVx0424wQfy4dnkDvkNJ2VzWaysRAoKHb8DdHhmBGoAzsn9/GhNsC3CDODCB8I2msNyUX0jdviJnZ1LkFEiuIbE8S9zA0/adY/aYlpm/EqmwpMfogxDlDyBTeyP4U7nppyYhKHOYBqqwHcbgr9oRjVPIxPDngxLhh4rtlNopVtkAKmFXLdl+NxaDFZffASpKVXKt2KA7g0rtekPcHgZpqO1olYvCdD6iG99OpYKLb0lLqWOgSuLiDt6iOFTAyQoqjOusHVQGpWR2xWiWuiDZ0IC9kfwRwtg8YIqIpq3/UWiEwmZ2LQG5TA9V47w/iPanuV4z89TA9MviacQOsEIdQK9nEQ8HVNprxtLjj+3h2cwcRS6ODzcRVnmoBpNJ1L77i3t+FvlyjHSUwUs3T+/hZHYiQM3wZTTDCCBw1TTgM3IuriYTI1CYtUWV6TGf1cWk/gRcwdSId1fcY+iKRyVfRHGRMuAB7zH63g6gjAv7oZFKniJ51k8T0Qt1wNJTaxaoT9wmBkGKg9NG44Az14iNn4EV4q0CJSRXAF8QNlUteVwLhnxFuUd/0hN24YuvasMHNqDC4OwNwIwLZd9Z8TICWxXZ4ZWWDKO/U7WwtR8HuN7o72Jqi2S0bOkqlPysyxoK/mGP2KiCcsqvn1HOumBwgDou2D8SxRHuiZSNSu4OYEPCOX1UIirNK23LBP+7i4rWE7lScP+7ggZT95pB+nknEPD1cGsdRZlk15jbyYLnBBDSuAygdESs4kFEuIUj8Bum3gRc2T+3jFqYJtm2aoIGkKsT3PsMD3NyacqQOMFSsBUbMP1EMk+yKBwNSliKvEdRF4uOd9JugcEGQPcSALnmYEV02wIGfiWlFYtuUhe12wUDQE9Cl6gwHUIErTpZnAYNolgS5ZjK6YaWVbRLzA2aIzA4NPMFeZVtSh/CQ5lk4jmwo/iibgRs/tL/0J7hCPp3UvAYHfh+INU37wCwBaGyUmIS3TA2gs8CYRDwzBg9Pd3hvlxdsd1QwvURaBLO0FQAxb3BmnuZA1N7dJVZj1sTXf0qJYi3dLjtJ+1PS/fP/ALyP0bS0mQTTnmOU0zc5Jm3Gk3cG7k2owI3HMcIonYMHNHkgpTcdEshz8LdBal5aBubp/bzypJsm2aYePe+5fIHU1TT4JGd80mkrYoDJiYDHP3TQqdJG8qYgPTFXvijtyjXEDZU0m6WSXPKO93SJ9XTOqvcGTZodzcF9oaxiLlGn5m8z6s/ImIJsEB9jJ1E9GbKgmhFq9wiO21RvP6I//TYcoCCmniXlvBruJ5huVdHb6i6d/pAKXHnyi+vAXUzAaRolNi+VlUAZGjcCbs6O0tZxnC2pQdeU2zUShKYSpGxmjFSkUftgZTsBuQz+xP8AUbtJsAOT55omjx5qN7PxC8tNfpP43m3TTNzgEM2hNJv4t3P6luQ1hlhZ6YdpYg4xb46lY6dxqQwxX8DbwgYFWExwUp/fwFKRjZNs0Qw8WjNE04xwHO2aRYldDcrxHas9ssCJQsrEaN44E8QKZShfXSHCRpN8/kTQSDu1HPP3KKmBsQMLbrxNuZS9QKAYCYjCr9Id5dtwq7EbqgyjGlqv3hG+0YFmB+SaurljsLDiRVlcW/GCxvsKGYrOh6SZB7MeIl8ffUABqLqZBhi7rEMAGdJM7IBmYdF5mjEUBOEM+7gtjZsankmEGoyO8PWE4Lee1hLTteI91bx1Cl/g2w/iPQ+5t4VivD+0+r+0fv8AtxD5ICivPHjpxaJucRwb8azZ87/t2ZLUaXH+UphumoFbo9RLtcyZXwk7+/ecaKKrDGF/U/u4gQ0xTN0I1Q8DSaTVNOEghiM5rK4UInkgbPFSNKzN8gSBe4TXVwa1iWkqoT+5eIN6lrRTGgbhUWj3+lRUD8p1+dRjElJqEuSR5PkuI4hJjx2+UARVJCgeHuFB9w8JxAI0qNSVHUUlFRUjThdRUeLXYIYjOgxRNEoGHR93CItq3uNly2ctJ9QYN3Lrs1l2ZlBY4vtAAwbySwvPNiINPuGvRFKoK07lTJPOehB+pvfZ6l8uOjx7ZYs37/0jjYJ4ly/kJ9nKFvKW8/xMtv8Aif5S5V1Dg0YgEse5pNk1fc3IqlXDN5U0+QEt24XaZ6NmiC1HYQ0HCgiACsh0xOi6uDJ2msx51zfwCbjtQN5QWf2cWyDZN3xc6TZNU04zgsbeA2QxhxmLiURufd3AoYNZDSgbJ2cF9fRK1FmkvSsqDB1CWbigDsAYKdeE1qXcZEPvuZ4u2IsxCMbb1DMC90QefKbCyp/MSBgXWU97bd8UOTp1DstJcUU7Bg9kX5RAOG1u4NmbxmqoAL9oGvqLy/oID0xvzCyg7B1EM9HZpFBRDKNflCtKKa9RAWpLvoiLAF9EFoejMKHLz1KCDb+SdUBz0fcDP4Y+fHVtBFfsQxhuCy+BI5vvzFg6F/k4bJom58GbTTNfghOMsI5XzGhz/KFg5FpDru28Ma+8LuGW+CaAHzi4mqdkfOub42a6kSKjfP7uK5wUMzZ8WukG1/iaprxnwIaTWVGuZ3gUPiKvi+B5DBsQrRjwwzGeom0PLMMtcQlmDQamVB1LhbO5kVREwxkHUuRZ/EaxanSXWWXcuYR0ymXf3ENxKJuUCexKekeYfIwXZlSYBlBCz9oiKiaN1AgxyKsuarTr1LZth0IXoFI62OFYtawYt3EO6bHbLmQzfiCrWniNGjwhLZVB12wFFQS6/qY4yW+BB8AMEbszUR4QOF1GugaffDaAUI9hrzLd7hJCGNy3NwabtH8cNk0zc551Cq4WZHZ8cXVw5f8ALGwbpmPhgzeiKTLAFaaoh0FmkCKuqo24bmK+dM3cb2eppsA1c2z+zkTqb/mRGqa8J8DmnNqgKM2UVRxTLggmqjJZFttmElPUbIypqJsKM5cp0mF5TEVTVuMsBniJbqdsq4T3aoZVAl7Dw8xLrMIagWX5UQNZ8xF5o6lzFHURUwmw+pYfjCINVMy35ojsQ2l0nf40HqVkD7bPzBQmd9iuu5VDI2TTaeAeoDPHoIuhy8TFysdwaLJmLH247DGgF8PN+ICrrc8yntwZQhlMCS4O4deqv78iyUBg1H7S7MVJnjZMGfSDkv75uTVxOiarqDRGB8NDxuLqKqg856Xied7+oH5N87mNYCDuWwx+EpdPA6lF1maRzqm2ZqUWAdxvoxXb1P7+K7RCkOQLlGhxXGQ8hqmvyfiqdWZyNoy4/qGGLHfB3xQ3hgpzDLuEriU9THNS5eepd+9q3KhbW5iCYxG0oJ/GDojnaZEgIA7O4Chf+yPaUMVOy7YNqspj6BN0KMtu0jtV7DB4Gr+4Ke3SImp3AzQduVRMCCrQNi8EGZXTNeGCrqZgnpiuMP3A1Zck3ule5m0OhgwjQEevcLOCaX0EU2tWXUsIAEpmg1tC/ge4rvCOQeJ0Q1P7amO+cEdwsG+pRx9Mr9IafQPgvcmriRILEsi2PkhipULtxdlJX50HuFaRqCO+elzLF6XNr/SXJsvc0Nv3LPBNEK4lyyohOC5lQn7TP7+Iy7gpaklpVvEQxpyWsyMV0mbuFmxnKJdlwMTMmTY74eDvgLh2GAZYWC8e6geY8Hk6PEKlthZlKQb8XKnYVh1DBldwIO6Vcoal/P0lAMZ0zESI9KhBdmYEwnsZRJ5MFUdWVZWKDzMXlrzFuYIWOYFj+Z9I0DAgi+3ub6rev2RhXbMX/wCBGHY4IjoCj7YF6Nd1OhLb9Ixvco/MWb3j1FTSGppN0as9MrHbAqJ3+eIsdEch5Udt6c3ZOlmKayJmGGYq6vUqb3k/AG5NfG4ESsS/4E23JxKXQMHzAlFtm4kWmEqDTD27uPwNuXpDq9vaZwHIytPny9S+pbScrCVB4AxFGJcy+Eypw3iM/wB0OLXkNZTTIxF5pG6YZ8oswpZpWdQ1PHg4WA1Lg02uNYK5Tc1U95iH6hmJc/aUXB5RDltQHcCmGtHwMAAL4RIFJFURgzTDzAAA9izLkbUm+g8TBR4MoA+VSy5LEBqSPgV1iZPd7jw0rIqt0NG4qAuyr9+yHFr+qeJKoqqhmLtfnqd+Srae2Fo0WCuhZ2DJo62ORZP2Muiu7ob9y0wIqTs9xvdNniDEYp/B4QuGG36n8WXwQUdINj27/E1OBv5nwBVldXBVzEDHaZnjAawhxwnmAuk2uHc/dwmdGyC7IKjAO1Sx5Sv2YasMMngglIwCYBgDqAUAiuNavc95CDa5S2utQ02xvE6lltpcC1c1m4a4Hgf2pMZYa8hpBcA6QWFwu9zo4U3DN8UoXw8CK3zQQwV9ShlyFy+ILRwmKi+mKMBCylSYJRHGm9HqUJWLHxPMDcYjQJ+0iU6itngotYBZv+YgiadywSwqqGexJsrqUCp1goVTOCeMe/uZV+Zu0RdhVP3eYrPZKo+o7IG5rdS7GTPPRHCVL0xULtpaKWNI5Op/mLAgrAx3c3H0E7C7pqMv3jB4qbIs8lWI08T2np/bLYFWj9ov/JkjMHQplSXTUNBgupmWswv98lKBNBiKxGxlAlrK3qayOsz+NHmFAwNQjRAZ6nFgYkU1ecI9wopRoOoWNQmRLak+4qRdjWO56U9ZPRNQJo82VRVumXLEafPm3BXCoYWurGPf/RNIvINiCFlMkCpSArg2xV+U6cQs83qKlDLMwCVCFWJqVxJQ2H9iBr+Q7gqr3tzJf3eJcdH8y8obIF/DtYvkIoqXOyW9cB+JAwN4pXUKogqsJT3btlRcjNTJvVWMy0O2M/YXSNlFPcjIyC3X3Fb6aYzDi5kHaqZCBK8paqB9UIQ6At8RsCdvt/8A5MDxAP7QEaQH4hAtrgLX3K09Uh1P88GfqT9rMPy5itxl/qB+XzGG4bmMYa22T64y5cK3HtO5Tqb8HZwHEcuCbhb2glgCY87ipDTP40eNpCl1xxp7mugUm47s9jcrIO7HUDQEhvolanlJDGXxGrABCl+ISyFL+ZfzPYT2QfhLQ5x1Wkby6aXKu4jaFhC1oMdzWLibTWbE2zJRownfEzCQqUpxyaQu0dYmGcypMPmgK4Z6mO8wppIh2jT7TFrCD2wmXlS9A2wMVzBVCbuVQqnJKBxKC2rmx9WY0H+OYwKYciPqIgMdsDJ6OcxuyKZA2nVxt9a/CoeIdjRa4Zd8FeB7l2U9/b3LbGw08wwsova/UpVRpV5+oKmqSWoqDC7fImb1UqMF9xZJqPKfYf1DWHDCG5tHiewMMF+G2gzDMde+4EB5Ai4lzOuDBdJ4hPAILeHAtZ/CjzoCSmu9o6hmaMLuAZx/aJe3xuLR/hNeDLMEVfNSSm1FzCPZyNjFlvaezExwDweI6juazcn3hvNiGuNUskkiJQgEmaG4A/cAs0CUntGDFvU31BEvL8AKGeyVW7ja4JfEHTK2Eql6lhnxDVEaWgixqfYTShtUoC1OiLURgUHUUy31HxFvJ+Y2TVj4tzXU0kCqjUJqNoZlDOxMYjbWF07hQ0DV0VxNXvw/UWNU267itnYUysOmONQ7RG24H8uZOdnYYmpvZAoqMBdC/UIbneOH6cfhYe0u3oqZk9vuixFHUaTQMwQcEdi48OP8Tk6o7cmBMssEPi6w31AiFt46izM9XFl6h3EQMtggMU8SkrK+JWVnUSlcRQPkvpxrHPAi5gbRIGIWn6SbkIlhKJcTgFMwmoO2CB6lkoiQuTW8XMWUlEomJiWSzmo4GNXLm2KwZjCoeuJkBbOoVBGSI6TWwRDFNFyunfDaYFZP+CZNUwX1XqYLAi8NeHjBx8Ntz5ZdI/kJWGmMOxBfE2fSKxHKmZXxULAA4zp7i5BYaTtLXPvNry5/fM5X84aa3H4UMZkEF4XBp1/mG524mceSod3uHr6jTUMPxA2D+wzDHF1xaEqJZNpiRYn8SPD1RAppjNrSsxRyW8wBmWZotxUY1iCrDGlwUfM7I5vH6mengw7mPAHgvFR0EAlZBVyjdkJdShlWUKZkIrWZ9FDCCR6uBWFDpeY/fj9o+8rDiT8AqykpKSkrKx4oC1LC+6M9IsR11C4i/rY7lhYQ+jhpjoJfQxEx4iWYug36lCgF1s17iDY6LuUohZfhKO5/A8QC4wenEZTB1fE/vmyZn1Ov3HH4EH3WMYcdx28DUwDzD+5PXIzz3Yf2T8on3BWY6EdwR6I2NSjqA4PCu+iOplIFMA1gFWS5kI9kzlypnzB8p5UWP6Key3kZYBiOiHXG0Z2OGKRcy6lnrkGC9hK1CrJC+Iz3wkOCdyZQNqnuZHgSdjEpc1mJYEeC4x4HgsvgfpPpR+MfbKV0a/iCmys+9E/F8ng2Bh7oi/7CE2O2H9pkQwB6ilK9pAlaj2p9zIvgJkuCist1s5FV7h4TJbnxNMFh6isTTDFjueiCPw7j3DcI/r2O/pDT6ivxf4ifUQfTmKOCIZdQpnpimyCZ4KnRKVTGHwVLqMT1ynuMRTfxP6KwAmXGW2hIOEGRTB+iD2QCA6Ip1MgIWLhArNJvFl3EMRCkoVClRGIBZgaTD4W+DNy+Fy4suDycXL5uYF9r/wAS/mtfzMvyv3hsO37JcezfybiPupMCQfkp90f2beZkHeCaPdT+8ozRH0b4TdX6ZahBPK7gBtvGEHU6/E0QK3RlixYfDzO5pBa9rn7eEPPTibf8bh+iQiisyZgiSCo0kKKGL5fL4jqeFEthLRdz3wf0dlgqVNs8rjl1w2rnmhxITUsUEMZihmGaTcs84iWyK7m5TipUqN4fA9/h6lfCKYXKYkbhcLl8L4z8DR7ES/wd9Ey+glDepfUVDwn8BPzVGg6hvWA/ZG8gp9zTSFeT/wAoKvlZ6EUN17oJk0NgtWh4mqdTRRUPuD7CiM7h8PM7msPso833P646lY/7JzAHTW+jEQcNJSY4QQ3jgMZcbxPvwTQZ46V2ET3BPEprwzvgyghjfv8AQ2HCe2xW2EgXUoQXc8cDRqVNxQlHUQvc0g1ibAhWJUMWXmU+eGYEqPBcqBHUWEIQ4a5NJlKI0Q4rl8XgBitpddQj1g+09wjlEq4ysvZ56mU3XPtjeh/zMiekYBtVAW6DAsvVotzzBz47X3Q/nirGf8DMZ5x/E/i8GLnggV+BH5OmO+JlDziUvUfQTX5aIrX94/0Q9Bql2FJae0rKQJK8b4oDBi6DU3kPEn1zoSeWJa7DhhGMr/Gbit5Rfy1mUZV4iPcosGCSSEuo3CDUC4g4YLESgBTC+J6MEZjuGoOFhqF+GMScOpZESkUgoBwRWWjhLG5alhHRAZc3xwmOKIVwuLkCWwdRgdOOktfbC/8AUwJheZtr8AROfNHHD8hv4mD109XWuKPZEP5/NLyk6Rr+VwvbUz9tiaTafzeKMNS/gaYzaDDrMv4O2eKb7qyoDsaVbp6gMOL4XwhPU2qIVsoGJ7cDaBhMow1bcAtUP249cHM7imODyYl1dsKNMWt1My7iNPD0f2lDcepcaLlRrEFsWdJOxAFQaj1MH5idkFlEG5AuBpCnUdLUu0Kj4uPvQWwktbhiVmepluPXLJFNQwzAuoLXAM7gVmVg1uYkUTQMWBHcZBEBKRWXUYDfIyCthtlJoBt3LTOQrAwXuAtT8AhLFlq3UsSwmfE1cr+kbG839QtRwQe4j4INR7eLf2KL/j4jUeRP3lS/8NzwuXPpihsSHL9Yi5BQJSMToJfA8MNo8CBLjWTR9e4NMb+xj7Y03KzLUTwqo1lzmFWOQIsSZJ9J4uDUgu5rJL4CELJQD+kpsrF6WQKAIXgyvc2QQs0jdzmikvSeCK4HhloTdxKqGg7likgUggQxkrjy6gyqgWLKNjjAIhKEcwPmIBCHYgcY1MBMXacRUpKHUpGGJQj9okazbjZykKS+HYl2okYgWyws3Nfv9hBcboMr0lY+hN33GIxfhiil4ErRr0gS24GtfCiV97RWjyzpe2WLqA9hgv8AmO5dL8QsRTZ2w3HBT+UW2GDi+XUNowQn12xxlvirjJVmCZcSrankgzDCZMypFAEtMpZmDHEiGiHB9PKxB/KYKAysqYLRPEIPkiG5axA+k8GGwqFtyHhnjTcNRUxnUzI2QfCdsHtDbHcUVBuQiYpqNUu6ivUb9zssPmUSjzFK3NtyjbL9JLIJeHGJ4RtQrZgvcpAcfgyhqeKZYX3MeeARxjyx8sCOGFExGnUpWZ5zG4eOZ/Onb4JvuAIwVjw0qyz6joDU8wYjuONPgQ23GH4YdS8vgVH5lXRwHCcNPAnhRLslHiDxAmUwiJlb5ZghVSlHBiaLh4LxET4mUylLAjt5lxTiBkDNjJiuU8oPzDgFWVqbpA0wk0+CK2pXKcRvcNGjG2Emon1KGziSynqX8S13KWIp1wjKZgUSVfca3CcIIYAIvo4zzJ1FRhxKHUq6iXMPghfZPDB5QMVb4zLQCEyueuIDpmWvpJjHc5/82J/Tn86fwoaGNYfFJXJ6+42qIpQcFy+Gd4I6xLnU7hHXvEhEKm++DCXwb64izMtip9Ip2oaEZhF0gqAKGo3bLLIfM1A0S6jwt5ib4t4FuNKEzBTxoTJKeIF6hDGN8xWZiFyiMTMjMp4gPEOTSCB4nhcSLEvc6nco4NRiyjkDpKPHwcouI8RHiURIC5R446mKGzCIL3O02TST+bwN8/1wPm8P85s+pvHgC5gBg424NR3w/wCr1HgjzcvE8yZtxNbi4lt7hFb3E1HuTSJgtRK7iG8yzmeU6SAGCNuf/9oADAMBAAIAAwAAABCkVaHH331PibFINFHvDPc8dnFPTDyDDDAy8gxSt2f+nPqvH/irHXJdND5n2VFlcL2raUU5i7KsniM+P30UUEHKRzTDDCQQwwyBqX0gFy8PEA/DAeoFvLx0mBkm+Jnz4797UEvQxA08YwwiDDDDDzDCC6z000tM+vHJVDMDUkDTT+VUAZqjQGEm2qG2y9tV23WwNNz7zCAwy1rbNPftK880UPPLM5a/KC23shyycFzKxEnQBFlkkeXKoc5X8KOLlo+RTb4M4K2/+BIqO8+MMFGRaaNUQgxg/DhdaW1P+NoxBHAXudzTQKKfijbLqPjgwCvNBC8888TCfFPHHHY+IFYQ5cBg9n6+yxTxTiMQgG+ne+SMXmALxCVNmg9QhJ1LHnEGUHXMvH1nX+wStrzCDdiua3be+w2GqbsR8tF4tLBoEcwivoTR5popYa1dXnHDDuEnfs4w0YewjbpKeJNo1VDt0nq74SQ00Oq0bmGXik7/AD+dQpK7M1D699ENOPfmDwODCBHL62pqvaxPRn0n7GbdM4yzWk3xyw4UtbYegLPmvF5oNl2TsDYBDrVVtC/5CZQFOAKTuNJWOey7mgOTZWDwwRtOnGppDBy3y/z1N3z6tBdyXo/zzlCkntHc68eMIgfaOg7MPHmLlSww7fpQQuEatmmuPHSCxFqd7fSCuOrZTPl7jA86SZmgs20YA2PZ0YU2uzahucdWxFElcTe01XjfXOTCSWvfw8R/4ABriAy2m6p7azBjdflrmDI5X6gAR3Zlu3ik2mNKCisFASRORQXpdL/Ow5A7gDkMEwCClqzeaKwCma9P/rtdorkgWw5Brm9srhf/AEwA7TLoZBuIEntyvUOu1xTPo8Ws9mzHmj1sjB+XPmezKKpFGp+bEg77OVhfEMZRqMAdtTULA5mRA7MbLZ3fVFFc/mVHI3BCKOtHcrhfE3e2bqdC3xDoqftGQATrCQB8w0jKjKsuL8hRDmjQF1bkO9sIouUxNN70kHUkGBfwBuZ1AkaRn/YuAPa5u07E678xoFrNuDzJE6r1O6feoyA3AzYVtyO1GrIwDMEP9UsnpER/7nC9mhdLcB9Ju3KcP17pnalxoNXVl+sU2OIwETjxwGJffID03Fj+m1mrt6vYq1ZzG5jis+/JQfH1V4mm5MUL5W421B8UeNA99iYsGnMJofKvhrqNlYgRJquHtughruXcDA2gIEKJbyG9dm9y7ENw2QK8ARC047uCu2lgOCOmhw/MjUNqIUonE2IFt/27qT0q7rxjSDgQXitP9ELEx/IMGhSnbzVPqbIwekLlXx5Rj845bW4P+yH2G4XVKR4PZWJ3vqYQY2hrtdBEA+p7RRtbm69Ruthz3wn7FFWPiEUuC9mKtNWNWLAV5Dc8ld3/AELI4lpllZDcHvNCedjwN0nJheYr+m6+FUhBA4M/7f8AVGpwdfIHhyHXvCivlA/UB7empBNjjjTOCXEkDhu262kXt4f+Bc1dl065zusOhucVdzqRApJCOWyWG8VffEAuULFrcyVasPwvn9gWJ2GD5iO+dm5WCcntCNfp6D31L4JTcaFak44kqC7GlBgsGPKbjaEAUO93lpkYlU3mGm0z7MebUMOlnFwq8ilq9hJK/q0AEwM31BZsTW5QV8n5nZKtLDsv7sB3DChK4IOH2JaeqEyP+yBg9o8Z+8qQqekhU7Hwok0DpjSOVPI0S0MyKdgxDfLxYpVuttST15WSasyHGdvoqZeHZyPPPJYMbWLKfNuslP6eRq7oBZaJT05tGF2bkuxXEetlXRp2sA2bGh/YDWa/1dZYuZ0pna9Fb8hqCGhfGlF9ZGam0CJZ8pyEqQDqwq5VGXrSCNPDgLkJ277E1hGb3mAA/8QAIBEBAQEAAwEBAQEBAQEAAAAAAQARECExIEFRYTBxQP/aAAgBAwEBPxDk95IZwfeTd7INlkvXL+fef8Cfk+H67WByGuQB1u0/Z5Hw9kJ9jjbB1SQMbsu3/wA5wQTx451szkNtDHbX/iPI9tROT2feTp3ie4wwuy/+DfoxrDMejgnjxxpHXKMp0I/3k/Z5HsmxM7McH2LyXvHr/wCXXdlq/wCigJV/wOD1e3z5s+BesLM7shwfs8j3gjGz2zj9z7xiQ3JAfvDB/i6H/Sf+PHQJOgbZR6+xwevkIGfBt04kS9mfs8j2UNE4qHinfH5w6Dv8thDv4zydOy6/JPdgf2GL7CKHdkYbo+Ay2/eG5J2tmcd7t7ZcPOfB5EvmO09GPOD7x4Q9WB/5OZnzmPtQNQ0d/fpH+Ep0mr785fkcHAs4PVvd+sPD8ILODyPZRS9R5eJ94TqGl0Rl4u7YZuM64QewfnYYEY/spT7Pnzp18hejz7HODgn28WzD29nRjhO+Ul3ZdNmEez5F+XiOk+8DYcSTNw270cM9sQDI8+eh+Lw/yUGzPjqJ4DgdLPRvD8LTI9j2/b1PCBaReNrxvGcZtndt7DkY925ez5eLxPN6nyN7NkPXizMH0yKSepC+WgSaSDhgEtP8vYUTp4SOPyPbu8F6kYzBbbYsH9v/ACyUPLTyWWZbtjf+x5eJ4adwsF4T3wEycHvcD5zkEogBBoy80y7HC7bWoDJehDEx+hl+xeot6ls2zOOvlnBwehv4SM6ZLxPATtGfGHZnZ3erTwjPvUf5a9S97ae2T2CphEGxRnstl0RH9/Xgv2L1bYtnD1LsGchH93Tg8jrV/LZsDZ+SJ7wnD9Eyeoq13CSK23u1YR4sO5W358LguhJkFO51i6dsK5Bj3eI6CX2IQtuYp3HWcnjjbLOQr1KOLRxwLX8vY4EIEb2IGwY455JntkMmkhf5Ahbu9ZHoy1vUefGghTshDGUzBl1ljvZxzABBI85dCH65wl13l6AgsnjxLD2IfoR/krYsOGjHrAcgwmMG6IT+iDxj8IE8v0JR7Ar/AGM8EnphejdETribqOpd5Y7C3uTS8OrPj2AkcTYDTPYzpHCzO39umNXT2eG/OFs1nrlDPb8d/CZK9urY1gNg8LXDVzJUydi23f2GwjqH+x+kA9TFkIHBh6ObaPXPsqdlOkmIdMHhD8bDvchmt9h1sf23D/LTNWQczeW3GrCn8wJqE9sB1PZsEO5ieXqzhN5qgf28LBFkWkXves8H0ZSleTEAWGT95mjUgQdNgGIV8teoFRnLq34nobadoGT9HA3OjjZfrLLEpJm3qPBe4nWnB9cKBsh1bdWce+Hu0by4YgdvNk8Eyeu2H0v7BdoG7y/JwZLSKGMfXCmGJ0SjhNzYawnrbqkB1CF0bMnqTJ6u/tbW/ex8kq298vqDq6LPi88Ixi8tkOPd5QXgvZCJ1eSHUivHmYgrCXAbsRrQ93YsdrcMJdmQp2wRfxO+2Lb2BgMxl3bpP/EwvLWfpe+Xe+H1n0vSz+wk6jjbvVnHqBeso7ni3absvJefiTYuwuqWkC7M4O4RlaY4ZORJKcHTrZe1g8NXqWd2k80/bE6+csj+voF3e7zeIY8PrPpekiWCEiFNfTn1D2x3mGAXsjy8F5J5j9iTuP2T7l6Y2Tqd4j2Sr3I4Fs9kN1h7bI/l36YexANG6IBZdhtOz529bLY2WQ8rq88f2z0s7Z9u5k98JY9wj76md1vHj3egYPQvBei0TECXk4eYt7s3PHqdbFmkmdti7B3CRPYDdhNsD1FBwuDZnsGdk3k3Ydlng8jlki26F545M7pJ9v1FwtW6My6ACMc5JdaS6LwsPa6hweQBBCHuTbLgXaO5hy6hC+pHaO5R2w6wuxjHQCz0lDrk3CPjzlng9g1y6Zebod2fpCWTq9X6uish/bzsdECOvY7e7qAQmEsW5IXqGiTC/F2TxnUSh1L3LYvDHsjLOB/1AtTuiXJreWPSHJzLr8Hs/aNvUl4KHuz5PBFeoWG682HDGw5dXV1J4lvdoGUyruZeDyyDgDsnW2dQObAtq1Gjexu2t6SKEagI9zjUWBM3Z+PU/Dwy7yG8XUQ93sZ9yrpLX9l3ssfL88tsxbY3SZs+ggEMzIZtl/6sP7YQF04KSGTr2fwSPc8D8euDhNvzhhxiwLYtbeRn3ZPTBI62fRL3C5yPzgkh1bMl4DWeyHD4G8NheGuQbxM3T6HLw8a9QvDpb2accvJLgxP+DGWPBxIm62r1DON4zbLOGWWWcZbxpwW2Xqff+Q8PBC2rajS8FpbbPk7+WWPLEyW034yXA7fLu3LNu8Kv93a7Sthvyl+mTsbsPlvG20FhYXZPvJwT8Hh4wQHzgzeBzj1nRbbexx/qSeWnyW6ZJIgI0hDC/to2/wCRdXTYMj+QZOOHVuQ2AmAW1shmv8tjjPsHUlnDJj5eOmceW32Nxiye72a74WpO/t/CWddTO15JsEfyf9jCW7XcqWuWl7gQPyxvftmXc6fsDwSZkbdwK5mfny8b8PHscPDZ/wBtC22XHC9yX//EACERAQEBAAMBAQEBAQEBAQAAAAEAERAhMSBBUWEwQHGB/9oACAECAQE/EOH4Yn48TvPfn/f+78k8Lz+8COFLvK4SlhHhH28DwkdPA5wcI1rlz/yvDfnwLZT3yHq7fd4C8EfbxhwQ7Ek+RzGOHb4/+DPpzo4FpZ3N+8yep75wXb3NOiW8P+DxuQt5LZ4HHt5ZTx/6CqiPX/H3x543f+Ey4a2qXOPhH235Z3l2lkGHeB5MGiDoUU3vef8Az/8Ap3YUnqt993n5nllv2sOi2y8EfAf3l947KQtgjgcz2x3d5ePJymkGGfIXQXcBeH2oWyCLL2Z4Y4MRdxDqOl2Ce0EcBt0QPJ94D3BkdjkcPWSBPZePJE/alx/+2f7bH+fRr0bHtMDz41t3h5MTYw9QdcZwcdsAg2ROH3jIIJ94HIsg2mxvewF8WaRiI+1hbfcyO3UZH785f0sTX3nOfJhnl+XqXomTCNQSQQcCWIEY+8ZZE+yzlZF0zEsA8Lz5fk2t+tb1HaGBLRp78dxDd8KV1Bwxwzx+WjOceM6g2WcMbq3Sy0WaTjjp4fb1yQbpayJZG4QRcFlgfQoKNGHsP02Sn5LAy224wxtt7j2/YePYmHDfkHYg2yC0JjNgbD4akf3JZw+3uONrJmeB46R3wPD5Me8oqSI6dIfIp3GCTwNuMcBs9R8fvC6cN+TBFuTNu7PpbSYUgPt02XuONb1BO9qFwcAd+3MD2U8Zesp9O7yj3aWu5lu5fjjZ1HD8frwwMf1aExbdsl3nZmry3XLottjER7nHB9kw98ngiXGAkLst2jHqfUdOM+NAvZDMuY2Xb6Z/woXrbsz0Y9cJBHvCh3n9R3B/bZm7ZIDu1e3+lnjq2f23J5H2WcOBHbPVtsQmDMPWAqJix1ldh1JDDoj1Av34z88Cjfom3wukJUEeiEcGqvJxnBx2sGcjtZBM2C7B4C8+Y9gEoSSBfwlPOamzMOkwpvAx3bEMRMsSrr2vXCZ4QBeZWx2fDD9Sn/Uxp8tB/kw/EXX9SaaX4nY3RHrheB28HOgvFq2cAz5Z739YkDw4PqT4JV6w1+kOTrzwxzKwPUdXSWLGXLG0Ynpzvx5hPHx7RidiToZsDPULZpfLrQbdTmZwJNbbtBBkFhz7ZysWvE/1wgqPk+yZpl+Qn5QM4Op1hnx1XttKhPI2/g4GxsLLabeJ8vN6hwjtnDHUqupAARqIQ2Q07lbndjDMiOy76s/9x01ts+9ttWQxwn1LicFEYg7iDXqQ6gS7t59Ljol2V2bEOcQ8+o8g7sHqUXttCOpKYS/Imz+3uIN7R8ZBpmwAB3HQSrdWnkpA6PZK9xogz7Cyyj90mOXnj5jjTCPL1wP4we0HqOVd5er03QZX3e2fcJx65nst4CYjhk1BtgCUIgmlbazSUBEOyynrwmnd2bHWQF2x9NvDWQbH8hELzx8RF6I8vVv8kDNv8SMt5Z9Q5ENS8SNS9t6efcs40eCjdmDqSL1AIbe7uxu0O6Nu7Orq6YEs3smwxmJpDGgNpQdNs+nXOxw5M/Lze7xbF6I8vRPJXsIq+A28vBNRqN6cfbenn1HH5FuFZ/Ju0I6RDeWu9QQrI6FoYjAyBMfbQaR0aDME2BrLhi8fpR9bdG9Xjg6beiPIQG2z+XQmyGYR3yOkyaYdt62JJEG98+o4/OJp5TqWncB6JjoROkI7IOwklSOWIYnUZ0nkgbAGTTACzLyOWeDkslre7zHdlPwji06WAAhu7ApW68hzNiDFjqmmiWqvxwti22yHjG5MQMlJlsoz8j02fOizoBBe2UxfZx0bU7lO2LNZ9zn8+TnBt3lkhjj3JCHacSwNh6p1e9HFlL35J+ecIJa4N1mxQ7nils/d1f7wR7wJdx5y99s26R0TdudWBPVBag9KEYhhk9TvBsbtkcDDb95fPk52z2cr+LMMb8xHq06pD1OvSe3SEH/bbbb1YZ1YMhQ/B6mb1CZdWWkAZNiRZPf2T/bHonmr/J2dHiMGQLI69xEsPjx8nJ62YdxM9LKXWdo9g/wjhkRM5yF+4tiDLOMJSNc4JC7d7a4ZHh15hQy3agvLfrzvd6+PHwOX7wz2cK3hlMs2kNJB5Ehh+Wk4/IQyOQLiJurbuIfDLCxzEzhiQsWLFi6Tqxepa/Dw8nwHchZndleMTDEDf+DWvdocDUOIAR1yB4zjct5Nt4bbbznDZktbxHy8PJwcBIgCxOPKWWXvkz9nq3kteAJB7CFhdHt1ZN2Z7ZAn+LrxDkl+0n4hZObR7ZZZZGsUawJwPh+zjVr94EzhBsM6urahNkttLt8Ib7YILsgMMGe5CT/FiWM3caWtp+3aNcGLELkrCSiy2B/15ib3bxtv2QdXca9sXWdWkAXkTr29g/kf1G4BZPUdw48PHfAE5ALYnA64qu3HdeDLS2IPDl1Nk/kcBP3/AInBHHfGcMvG9s4DTW6EX//EACgQAQACAgICAgIDAAMBAQAAAAEAESExQVFhcRCBkaEgscHR4fAw8f/aAAgBAQABPxAYzAz8V8ZD92bvUP5JtmmEpzEH4lzbjJmGaPr4K/T46+NnxRsnFAobmkwVDZ8olpXRFsNq1FHmqxhg183nbo1fiPKz2XRK/hXxiVCVKlfxolSpUr/4MMEJfkIVr5r4dTb7mj4dILSCLCjU1cdLhzh3BAUjD8yUmGRl7hnZmxNPuPKLhAwMdTUYrQahCVBl/BlAfuWJzzcB4vx/2p+/8ax+NUy+k0e5uTGQQCubhKhniP24PxQ59oIGETMPCSp8J21js1xHMp+nzEGUEODzNpORgjVpxHftRKGl3BHCOyPmnxhiVKgals4H6jkymvk+K+K+PqCKiS12PuV/ET1i1QYNVHkh8VK+alZ+KlfwqHGBpJwxZK+a+cQNCME3zRBOj8Y6GoELKR2YM5ozJBjG3UP5YYMOc2e/jGWbEpKhCLV5grEboNQxqHBDhnEY4LmiV2l32iXuxGJbg/DD+afszN/mOSf1TV7hyQ4whAxDU/rhun7EH4IkG5VJxlZl1Zw2pYuxAqJUBH+C2fAFBl6VxKXWZW/zjqitohTsr7iolpYmQgY+VzUwhp9xkFpTRX8a/jXwlxI+okxVGhZXxUr5r/78fDYkXTcOUGHwaMPxXSiZCDGbJsiqydsVM8wKwzs/CMxVKVo3cRQ5+F5VcSsgTUhw/JkP1Rc4K4jl0FwEusCrQhBFAz9Wfuz9+YSV4J8bkz+kxHuHU/Y+CBGblwC24q6E4TD9vwh+CIA86nmMxM5gvD7KHxGkDUka81cDlyFVN3Hf4Dc5mz4h5uYwp0Qr5ah/PmKNdtQAFILEVGIKJAx8PxUrHxXxxKlfFSpUqM4k0e3zXxUr+TC97ZNT+/ivmpXxUqVD8y6MPxORJ/fDjBlN0Urcqn7lg9QQcvh3Y0IbZeB+E14EMagfGhOU9bl7JkDpgi0FGaOIScnmYGBRDQ8z9eD8k/bmcrllopV2RnE4xypr9zQn7HwQjKq1OC4MiqpleYb/ADEg/jle0eYoI5Q3TKpqWLDT3Mq0r2tw2gtEML3Ey9fwt8GENJ5gDhabgbClgtfOOJEu+5ksx6jNwC7muH8q/lX8K+K+a/lXywGgVBLiql2t/FfFfNSvhIFQFtzkijOB9R9/RAIqRlYQ5YjdJWw5TdOUNZ/bMhBJ+BWgGZSMrLzAfBDCVX8Cy0ZWCOeKmuFoVIrWLlhEVZcB+ENe2G/TBXun7cH4PgOpqTb6mn3NcTUZWPkJ/RCR3H6EqVlumuYuYTF9xDFtQrBgQJdCRqBog/T5+Jsn9UMfcoiajfomfmYHYTGNTrJLgymawlfzr+ISv/l9fwf4V/8AJhXTTNL4gxC7hqDTKnCP4LlVNQwKhy+Jsn9E/tmiGBLKkuL5lC7C+sr4gfD8NUI1QuDZc9y82zywJUohIOoRX1P0YvzQfhn7EP2zP1fFTbAmzc1Jvmn3KI0hqstEqiViVD4Caevyn9Cc2FtQ0WLuDQoOlJfGxwxBpBEljgzPMGXr5iHOb/UJU+UpwTNoqHL5f3Nis3ud2EaEc3Bghr/4nzX8a/ntALXUaFDz/FnP8j+L8YlHUUGK9XwUwlZiBZ8TZNI3e5l9ZhGiDKGQuBSwNCUBBAlSpS6hdxVYvctHYaxDvAWYqGVShdpmJFU/1Y7XmH8c/eiICI3z8XWcTRM1MfvNfTuafcN/JP04/A/0Z+wyiXYP3FJQFx+ozXKoYwJEXESCAy9zf6+Qm2fqShTrA2zLbuILby/uFVxb8QaVKrUr8sPFpqX6l+pfqXl4hKz/APevg8ay57leolquZZAoNJK+H+Nfxr5sJj9EBshuMJfty4IYDBoGclDnNYr8UbNFu4RZ6+bHwV0Q5QZTSCByQYhqcfJouCWLB3M2BcXHC6EJS6mC8IAWCreZRe+JcvM/WnWsQHgRQDDQoPXuZr4+TVM5Yw1+pp9whCG5+r8Mfpn6U2/cdl4f3Butp/qKmilUvJzw9wGkzLLCHL1D+SHL1LjNfFeG23MPTCmpqQuv8xJBbILfb/uDT5lBKmHcAsCp4J4p4pToj0QQagqT+NSv58SktWsR7AfqHZbVqw6jZBAR3QigOncdRuvhlSvmvipXwwLZgn9Kd6FrmGvVMInCDvmJGXQWDOUtO5YxsYrZbeV5mdldwyvcGUFKGHZNj4B8GWsKMx1rqXAxjLiM9D4P6We9BuOZ3uI7PmG/RETLxFIxdMWNQ+4Iaw18X60No0eplTnb8EIbn63xx+ub0dL7lgfH+4tj/wBqGdhqKJpFw6SDT3BBAWq6hr2TbEtE8DPAzAB+AgAaJKZZaxL6QVhQT2SmJQbl9tzR8x1FRuEHlCbTJHYzb/CpcknAX/8AJSSt81xDhjDYJpL1SOQNgE3QF/D/ADz/AAF2lAoqaGXdQgY/pQ/lmJiA5jyvcNCbIILw7oGoFq4mEbZYDqHCBcSqIc3xN0GILQAvOfl5mxcxJqMs5hl5e5W1HqG36mBF/qlK+EsfqO5BZ/M5jxL+xBI1F/dMjNIa+HKWVAW8CasO65gMrHzjIm1YxfuHwsXH6HxqXKF4/wBz/wB/UeD4hgXUUGrSwkmRqFWuyUObpvhUxNYpt+H44M4EGHm2I1EoJw+IMEqVKlTebJu/hULxK3F0PMHTbWhfHxUr+XiAEDbI4ZtnieSJDU1hgemVb8V8IGRWiMOYi/8A4Vb8Loih+vAcImDXeYMZgYb+0oE3zWAt3iMIbYIzllTIZGHEHCFBmCEHUdnvwgenPEbExN/qXS8Red8TOmKXPSI1bjNeZ+hMm8wQNS0e5p9fE18L8dOUjVRs3DlQrqLByePjiYpBAyfMCH4l+h8SpSgqrY0WsIEwuRqVHPEsXxCfTGfdDV9S8Ztm/wCT1SLP35lHu3pfctD4hkBpY82GpejVxw7Esbqo6O0/qmh81HXzG+WfBPipX8vcr4SLdLWGv4Ah5ALVmvEukukdkFsK3Ur5qKraqyv5hkh/PUwA9rR7WWfBF869QFQORtlo0PaDcPIV0VBN9WLoT8fqA7D1Y/cZqPoF/cdLd6lUEhzgxGoaAJe2wOAgyi0jdCppBDVGbNYilM9zFtpJlphlT1ibPUVeyUFfEvWZ3J9zj43xM18zF9TNfc2Q05uTL6TeXJvmUTCOHUwOB1ENiPJMik75hqi9mHwQ38IY+4QbwsKr2iFE9wWZIWruKGTU3iW5uIL+0/Qgy9zbN8qEWwvAgauUpMspW5YWoArDSW1gQLnccysxwDE3eoHwHxxDmbIM/i6j/wDUyl4JSCDh91DgAtXqEvixWquNraq9vzXzX8a+BFCboC1gEw7bKf2vqUxHgYvoMfmANv0DwBKXbgqvTfKzBB1wY5pF4aH+wSXN6Mv/AGKglIhyIwBb01bIgyL4f0JTrD6X6DHKNxtBUYCvitepjewGqwTSCvir36h0PMCqF1AtrmBZ8T9uVBL3KFLvfH+kGn7jv6TlNWCo3Pcy+sJKWbTccCWEymToi7qncKHMcsEoKCV0XCE1CEf3YfrmsVHFYKyviUOeJnLl79TL7w/pDn7m/wCcTQhw9wxirauDkwVMCgLmT3F3sTJ+vgl+Qkhb8RVLaQpI6+LVm2bx1K/gfyr4YyPgRdCIq8I6VMr5rEJ5hUg2GQw2KVT/ACPmvlQCl0ao7XD9wPQ9FeeuvcU9steA4iZOolbeNEpuLTh1Fsz6uIiuM/sgteuJos1DDhxxAgfA2PhhNUFNjlp6h1U8cf8AT5jCj7M+b/0zOgC8gHYwY/HdBaglpBDVDl6jtiuuUrfwiPKBoXLgJVOmUsWL1FlP34L+sxfuO/pHlhxBVvhUKKcMzyugEvUXiDkL2YBoSuUbL9TFLwEF5+Yg/BD9U/bIH44YaF1cLbXB1XwSr6TPeZf6JlbzP65t9zf/AA2hBh7hyhx9zG9QMQYLIW3mKEqMEUgtXGVrmdge48W9h3EYAUTdeZZN4cTbBHW5R81/FlfObruU1i8AxDQGIpUqyRpXCsTdSHQnj4qYlSv5Cawx/wCH4JkRan3l4RaXW+O+niC2mCoP/wAjLcOUqobfc4RyGVJNXf5gt8skDfZkjakbuIbHDz1MnOaT/YyMiygoiuDl4efJwxhexqYQMBl2+Ic4cfC0w5epi55onA0jhPV1ealro2ojjOgEqSZE21B0ttysW5qCkeYIQW1ELNXNIMZkt0BCQ3Qbg1DfbuBUJSyg3LztjQqHMIznyRheO0v/AC4YRw8/ZIfqn7EoNl2KJQbbZnSzChX/ADKR6+AV+iZfeD9YM+0qvJ8qpwgw9wwcPcYA24lsNLUpEbAfvD/92P7flh2kukZi2Oe57QrzLncs+BJDdBsIluiaD18MyvmpX83GmXMNj55lt0/BTL3NqtsWio4hjBlF8S9GCz5GPx1izmY67PJOJTC3sf8AhtggqDzeZ4OAiJla5vt8LB7lcdvmUA8LXUWJptOiNR5tMr4mLXmKDyh9n+sBtyqPU+h/qFBIHANq7j5G4NZ3/SU3GYqwlE8JyRzoiv8AZ50ZXwx0F8xqr1BnMZr9fCf0m/3LVF5CKeeMMybzbBU8CLKESPcOM5mFRaX5cTDDBqELECKFsTAdCDqDzWYfRIxIoGYYikBWKCJaPzKzQhggMVWLLHR6g4JRfTc/bJo9Q37JUI7mxm6Mcn+Kf3z+uPgBanmNjSVGffMyUIThD+b4xwPMx9CCb8THywXCLHEFI1AtR7alfcpMXGmTFfxgqlygwXLBPEuowuVTK+D5z/G4hAXVwWADAcS8zWlL7mDUs+DK1XUTE11xLCFGHXy/wYet1BEgiafP/I4PBLwZZB4Wg+2Y5R1eCWQujH+QBUWZe3qZGTbwL3PxipQHqVn1LC6GUvsS0B5uEzbRx2PAezcq08MqCwX+J0TXYDClseHxAXbC7Q/aRG7uXhlC+Z/XNkBm4SPU1QfrCAH3RDekOF1DLCDwm31E2EVeOdEdMFalqAeWI3NVmiWRKuoUYIg0RjuMDM52XwAwesZ3GbjjUdj7w2hq+IaRTuNBZ8x1uU5MzaZ0i8EHYR39IPyzTgpshOjfhJg4sZ+xP0J/ZBh6nP3CW+MQ3NiC/ZP0YaPuD8T+46H1EPpAA+MzUC3LDEcNS8g04is+EDt3LcFhUoWZejbEZx/8XUtCKQI15iKLm3mcqphzMmxCVGphiVXIovQzBxl00nj+bGvqyPV7fjH3NJLW+1/ubOuEdYf3EQOmv+yo4z/omflYfUFmYHoSpcnDRMmGXT8w/NxVauX+oXKEWidYegw2Ty/DmIveoPJg4IfMojsSCk7WYplCxOyF8o1dC4fX9pQPuZfWCoKsRhxNU/ojj3SweYDHCMBM6ht+oKGapl9ZrT2MFvyWXNXXRG4Q6IfgEoMEyiTfMsyD7mOS/Eu6dEeYfJDFoINbvFymVVRu7W8QLFkQFaOJbSgdwgf7Q0GyUpldxuJzjTA2hvcbcuQQ6pbwwQQeDmU4wdx/mj/FNU/rmS+4M/jEJsQ/mg/WHD3NHw/uXCvEN7cQkQEtnx2nJARlepwTD4lDG9FbJZ0Oo3MlvwNAVhvMsiKqhR/G8+j9O/PaOI/ahtDK3QwGK7lIFdhx4jAmKhwwM0MKbR4wu83H0qqDRCOvgYvMp4niiRdalZbH4bv/AAl/Npj0ARamPoQ/8x2nlKV27cPgP+5gHyWcobYRDZZ1FUlMk0jHyqp6SfqkY7n+JWHi5mp5R0Xh5Ru7V9lwtkauRlfZANEoYXRovdTA2Wj7J9dtPaRWw2Xpr+6lR7n9UEBag0mmf1Tf7gEfMzJ1GVTNeoMPMHWdjLCi/cVF/EdFR4hpABQjnmMB3GyJXmOMnmDrCuLmTC5wATEIbptqI4JSikmiwjayuVKdSlVUNxVEUrWGFU4EVu/ggsoG4zLUS2gnCis8yjaEicC/XEsAI9JNU0epu+5u+dq7AFrEtCKR4YfzQH4QfvHXboy2ADJaL/7odD8MZgfhlXSXay40gqMrEvbUz/x0TCZa0S4RmS+HULE/qfFfFSpXwUUECswcZgIdxlkCOEeoZreR4XqW4Lh0PmZcjQzGw4ZGVBEZXE3NOwfJg6RPUr1BtiBwI8C0Rwr/APnmYImGtLP8IK9LJURkh5smHmhZhIG3tRU+pXvvDefMQ5lHyUkVCaoJj4DHQOk3E5F2yD8NiU3Qp57+Csg4Ln3FdPSacNkYW00D54/cTnwX75h/T4G0GMMD9Zi5cemXJfEvECpksFCs6g4AvFTzwhGYBoI5ihuDZBKu3l3LmFU3xFFS3EZNB2wa3cHxX1NPqPdeyXCbIEmrOn6NyvcCV8mxhhY5UiKKxfMEnaEthhvUxhgPZLWiDBSclDtB5Q80CbIHpZmj1NGbvjcxxWicRchZTyz9qPj4mZ9w+AAYkXjhBZXwlfd/pGqV+kDEr4ILUXjzHVQELViMqSaIwCyxHiYVam7OJa2s3qVgb5NxJNyqVKlfFRboa4QwCiiAKvgTQeY4icVzcDpRuCy9jaHualUDFX6I3QPdKlsSm9fAwgCDGCRQqEfln6ARVcFRtE8G0PmphfzeyKH1qMfqzvRrxDbvgwvQ1fNVGmqyhD7GSEOwYZK2VLo6m0A0/uPw9uYLyf7MT1JUncOz2Sm/uBn8lkTyizF64y6XApHYkS02YfUF1B6Mv+7gr6/CMGPr4jb9TF+5eIWfqOhBui2BQyoagTWYwDLBXCHJRfcWmJ3coB6EtWy5VmK2vcIwbjGaEqVKlfwBDXwwxDsktHPxFE5CULNdwgphbMS8QdQXMo0aSJOsRu5NPqDDNk/ehCcIRt7gAUVUwhUderCoBj2lxG0C/qZ+6G0S3WKRqWlEabSaQmFWXWYM2wWVpitNI7W5t8JpT2QAw9nOVWP5DHMVZxrDDA6YYYO0AETwOenmOqgHFEuAWMCFAI5B1ATptFSyAj1EzNEVfWWtzyTQzHRur+wn9QHBAPsgGokV0u51ErBNxCoaEZY5HY9kJiyjwH/UejLyDS/iJPSjWCmqTke5SbLdB2hnJy37DZL/APfcul6CDUl4elMWgqXTBQvlIrTwkWR6YsPcUNRyiXtWSivj4h3Bj6+Db6mz3LxDL+oTHDthMyghHUMyxBki7I+IkgomW1V7Ydv1DMIFVg9PTBMIzalSpX8QFLQ+BEYgSnKQ2OLnCzByh4lIXPMIIfzClsJwDHomVVxFwFQczVm6fvQhOEdjzKMAExcoWWcVDtfWWACVDES57jXPEWEbIooMQPghBcFqVTEi4ZswU/NfyfMXOGmg9I1pWKM3AKW3ziNAKAuonfHwxXmXNc6uC1r780HEAFemCSQLAxQaTnwlelavknQ1EHcSNTL2I4RwZAMub9WzJA7QCregiqVWrb8OBkIvaMa5fAq9q841UqJUna5o7YyRP8dfGIYCNYm3ke91OXpHZ9EPsI9ugS/yEFKbi1WrkNHuk/VT+llK+0xKW/oVgNDQROTlAPD1DOPx7PUVO4sE8kgoydcQyACAOCptGNMCBJY+4wtBlZVfbAlq2Yk/UJQYLqIpaDmDuV8K8QPgSSPQTgaJmncIRCOUcwxbhEtWo+Wgd9wXZENZl4RdTMA8wQosNZIbimMkb7gwBjixw9M/ahuE2IgdwuNdcMeIVCORiGNIxZQE7ih/an/MEOQq9xObpuG1FIBVMuyEYhlYzM4cRwmzNpX8KlSpUviZiVUAKcQUt1qX1mxa4guqL6mOAYxEm2iX2UsvUqe+toIFRUi8QawBh2gYHWhGH7n93xZ2IG9QBKYkEJ5alMFKGtFpfGuII022/KKRLOmDJYdKwxQmirqHJmVCXFfRNOlhBxbcz+3NPxcqWawQz+WBVudkF33JYU5A/E1/Ca+aY4Lq07/GezD+p2oL+p7U5xfyfyygBQz8wCEQBXiYQITlIwwPuGsdsw4sFyVjgi7ETUX4XiYKFrQSzAKSHwE7SydtQ4qZkoeYB/QTDwe5pG2YFiHwTngilbUtPEJuXHYBcNvCV8EsUReUHqJkTuDEjOGDYplXbeIrDtCEJuQ/kjgEVH5PhK1BYJuDmACryzpT9oUV+xL595zVrxlcNzmeHoICQciF5ZJo4Y46EaYEaYItFS2WlCIISpXwSpUYENOkGxDoYgFAqZlz5DY8S/lUXzK5Wyg4JdCxk07mHTnTzXM5qA11HNS4qpgXiye4KF/CgW4SZA2YW+guXqBejTwP6iV2rno9RjLR3mBmErao7/M/gnlk+kd+oh9CFDPRCBayjw3cQZarNaHcSpVX9sRHaRqOpHowN/S/UdW4F+gGXJxfwUhymMHA75hANvMBFQNBUtq3BHCiiXVp8RNlIMsrZrE5IM4IF8cSpfH1l9zG6auWu233CC+ia6nuCS9X3CqG/UYpiIZoAyv3DUCHmCg9iFzH0x/Z8BiGfGILswtEFDH8ADuKGMwFZRwwFKT5hZ/qVBqMcEYxF4CMUAc1ibksIncMKsBHP5IYMKZh6ZmwQWQ1Kf01BZUCUWVoEQSMKK5IcocEA1lzElUjKhKfipUYoC3wu/cpLhjCkILq1fCA6jZSuIyREDi4UBDRuC0erRcw343c+01fFCYPcbCsNigOFaJVHRC5XAGT1CSzkdv1MaIicJP64IQQ54j9xauFPYycfDBc3hAfmW2Mp+3R/UUlhWnvP9T8j+kZe4R3CKXBEtFaaeGJuqflwDAcAMOmZHUH71My8BH6/wDEzfQomWyodGURoiZSuRVjoZuIT8EJlGITjEL2QdwIOuT4mcC9yptyzHhUFnJniIIlRCSHzUtCVLqiJ8vxENjO+HYgtovT7mKV+pelERtplsvcK0CdiPMs4CZeqO2GQZ4JlcbDh4aibtwFNz9KJB2IcILYzYRFZCvmTgjzUA6+D8CH3FLIapJ1DUpPmB8PzLmWibeJmXrriXblO4NapbH3G5u/+MI8oTyjYFwc418YLxcPA1YXiKBCWWCDtTUhDcuamTQ/B8Y+axFgi1NdTPBGqgP2lluVHqYqE42Z5FgFeN2SvtS9LlUsbsN/cX6Txgt5Yo/iNFxgOmUFfuK5Qbw0wrVY6jHApkGn4d4rcHKMqZJehxtGrPWx+4qcaMAdf9ozLHYUPhlfAgs508p56gPJ4eNp+rZuND0MQbt8w5XhiyR0UtTxLpDKFv5esQGYh84bftzKBekflKirSP3Mg8NypXOD7ht8ohsfJfdRbsorfdEW0gxiBbIa4E22mNliC0LniSC3lj9UR5VuoUsTmoIGVKOArxBFYgHBCcEtLqANiAWn8ROmJscIHbfudR+IEjwCPpOgzcEK/Qoiv4jb+ZWC7uv9Qh80B27ijEUYIJyQoboWaI0JV9TDqPvZVfZAMbmnxY8IxsiAC2FGOXuGijOFXA2ykfscaliar2RX/wCGpjQWZljVkURuduiYvpmRzFLz67I245xjVYtRIre1lnxkWs2eCCBBksYLusYVwFr1EUgROHj+b4lLl90bogl74ZmtdVxCmrtvEBsUhMPmGlDIHTiBDEoAi2o+3xcUHLLSAUSkoLAkDMM7xMIXdacZmGUu9iiq8VUskBhGXWIafd5WjVF7Cn9Ms42Ti+/4X8OcQBGl1ew/RCe2V4DB+czM8ETMOBly/c05VeiIjbTdm8v8iaep5gL1F9SfuPt8SCjo/JCUjVs3a5Ivqr/qdFMPoQPZLUp+Y1hrHlgSxwKxXhNZlLttRCoWxYshRpL5lBBCGkEEzlDGk+5eRrEXU6Ii1ax6ybKFGBc4wO2UMkRQGeyK/wBk2/iICx0YSq92lsLsX8EMoXwRO5h80M+0qLOzM2dRwqoQVCynkeZcro1Gmr4ZXKo4j0LDme8+DCyGaqOrTfiDrUIMFD0wRkZhFRiFs6i4xbGV2BxmctIANYWVp5uVQRtm7H4iQq8QZElRlFIrkNq6gXUNkzOSC7WSoJI2gTEdBG58KlfwB2wgH1hlrbDAsPRSGKMnSPcqJDIYembU5bURsTDvGODcZumPHOWmCeIM6i/6jpVtFUSJdqQNw0Adg3+ZlkTCpuUUF1H4kpVz4heLF+xUwILngK/cZ/Fh+4vxcuKG4wCzgb1M5qttbVtYaE4F/Rgie9VMSdD6I7Aq+CHwta+Z0y+XoiyCgUdEyU1iXs/5WIfNWdEeGjfl/wCCWGLHlaBfqorTXfyJYC+Zdl9XG0I7A6IBFmLIYXRKVGfMNoCb9UQWQ9xBdRqZZX0Rvnyi+MhzVzBpcV3Uv5PoXCClPBK+yJQQfbbKstHTRNS325lnweI5KhLYh7Dc1LUIHwcHtDo2xyCrxKd4ZU4Y0QSUYxFsRSms8SutvENbEuWEVRzFSkYz8NKYrTxL9+4IN20+ICGhzCAc5QFISNGMlt8ZcSvv5JmL+YChf5liuWA4ysQSwMWXxbfUY1y6hMPiG2J/Jas0dHMsRyBbgMYDNR0SHjVktpgsyLDgpRtPqX0bx2Dwxym9C4BSNgx4YRpyhv7fMKbnEUVaPRKoxOPMACrLF5YNRWBTA1BfcxYA1cdqPzNc58wdDR9sh+2P3BHvCf3EIpaNHY+YHXpOF/s0S2G91mM9u3LbAeBBW1lGLWr4P5JR+j9MDAe2WBpgRQUtYH+wgNlzzfUJAa108s3wduqX3HAnlRqGUzkpVxurErRT0jIgCCbd/ma3Cjz5+9xc8orfG5goyk5mJDLBc0BUvc4aYIPxCMma233G3AR7lLeWiWs2pt4dpRDSU6lC42DUEOyrqA3oCcsuAwAIHmUs1HkHHmBUFsTyR4grleJQXU9yotWCGvi3e2Vy5liKQxaPUaVozmom+VBPEiizW5lWcO4RabipqGthWhSVKBCmDdI4ZVuW7myCAVfcHCG40wNxWxlmITiM0IWOYtaaPiazeDn1DE0ReUR1dN4kx/FvSKlXK8qwjU0Fadw0R98HM8DIZgOgHmPelWOyGAspLQ4CJNl4HJixVGGquCAFiuIKYtvCuZX0NrpfqJrKcBkjJb5xIOcrGJ8Rth7RkYMcQEqo0+xhb8O7wP4qWEp1PDlf1Cict9v+5VYZmSByaHJM0hn8MEMEexxBuFxJsVjji8Q1zlbE2NBBy+80zK1Ad6piL3e56gQqGwrV8MbaNCUnfQ8S7Ci6gEvV3gF1UMCirV2L4lci3gE4igEVJuj9QqgcYlLZEOYQcQviXlMWArmZtgi2hgZ8EpceyMJd6wILzOxcoQA6IcYVFMIkZfcxi0MtoLZWYxcfkxb5jYLqURUNIrzA2D0EdAtmCgQh8IXGhJVgvcCwSihdRFOLljZUJziRna4cqLtRQhKnLCBkaXqZvuBWLin3g2w6THWlm4DUYJUnzKZEzDw1KGqGjUkeKhFb7miaYPhbvUol3FDUDg2S5GizxGVOflQ99TAK3hFMKKkqyN3LkclwxeLBqkb9C3k8xS682w/UZ7PJbEfBTB9IlMhT5bfcPZDYbPExkRDdywGYXjOiXBsRHcJAZbV3Eq1IbhFbD7jvLRl2PDGgeIBsgr2oJSrpZNivx39RMSWHPP7ouGuRBse2AV7Re2ZZC3RpUBxtoN+D8yiJxsns/pKRboefK9y1g2tOOBLVGsCbYHqPbXM2lQIoXg4imCUoif5NX6MTg7ksF9E4hhuiycb8xLrKdlnUYXa4/wADmZzLGwv0xALZGFte4Ocgr7mPsL6gVKeBhuERWiiTJmWsrM6GDHMUAJdRA0J6IAxLyTKEdSKJ6/A29pVNYJe0C4O7guWAO+ocyog4gsPhxEkCHyGbiDMICDP1Dl7ZfDIrJbRTE7tEXO8RFZ+YdQ3KrJNH4Mj7ghBbzAX1B4inmKVpGFBsAYi/MdZNRcPFwmkIFuzUhkcT+6DL1DkrhIwQn1QkjLAhtQbTGFbDUrj5rgksXFUeBDUVnuLNbJdtY9dUYfUoFQLJQ7hxLxFrMxTpZHcroxxMGCn0LARviy2X9LlrV1FRrSChF1KiKpXd+oBxvFckNWsqgGDZMASeJeEVd0zNWeplCghzkqGAl2jl8JYdqKm0WXs16gLFS0H+4MGiyxVf/vIM6Sswe+5yWJuLy9sOqeylvgCI1+GdEucRbRwdXKUaaBqh05Y01BsJf3mDeMkP/wAItScrtfhSwvBiMHocwFdrElNjydTMMHpYhfEaDLR1h15iClmgWX1FARtQe3hl2lIr9EDhCHgyvtjTTPa9TQY9szqlRlpM2UD3LJDkg0iPiSIJUfT4v7kVeiMQsQLKyncy/UyZgwhcw4j1fIe5esuSLDUJv+Cb9qXvUwEQjoD2Q5eptjAj3YrVxzRByEcaGo1xcrBgua7hqRuG81/BYvtBwRqZgiOSJ0kVC8SmRb83Mqc3F4ynrNSKVqmDN/qVG3iBWCLxah5jwepUCsVBBKIJphQjj4Y79DbHOiYeSKsqlXL1L1fDwH1MFQD1iLT2r3KvwGOGpbYF1ZLEWqi4kNtpzCcYccC+s8z0jpVS+g0jm5QAUMJUutDTYSupggPRlW/Bwxg0rmAFqrcdlhTtcrhOCUoxynPa7GWCCoVLhRtgdhKMKbomFqsJy+pTsBlS3Vw64qE1wB2+4Bc11fAPlzL+DpN11/3CW7x4PbmLZdMmUvog1Viyyn9EdEjp9O78EQQwkXnnHOZiQiWhV8eJQRZR+2ibA8aE9Ydc0uBbuxxDHOJQHsgRbJVGP9jJgUWlic1LhhAhrhIWZK8QgoP7huh7jh60GEwzMlB9wT2mqViGEit6lP1QsKSqOiJWRK3CpaQ0VlmJKGDH1DlDrimA3cGaI0ENQm74oHugCLi4BpjywgozRc3wMfUTuq0hm8Sik/dz8xMZBUGVnNfwnPJUQo2l9lBeYxPQEsDHDE4mQ6glTfL29IQJQ7i1AcQC9sQwM4Q60QEn4uUBq0Kj4hPqlfTaMdQAYpD5DiWgDNCAYyamJagghv1AygdzZm7geSZs/wCRNz7BuvzMeWocKCIJQFJ/kYhNXRg5homX33FboiCQcJEHYYd+6lMAPFR1Y8SxqnMHWvMVw2jKjQAKT9Vc+5YVhQIRLfMEUn+yu2ju3h/sMENDfAvWYPOwF9v19zAJtRuzleWUeM5r4Gn7YwMb+S1cHubwBQE4vl/5iXDWiXx3B27dYoB29ywCaq0dQTCtWNV6DxKBrmUbR58sq9qqezlO091EA8tSmrSpln65guVHGsPNRpeFoVBG4v8AKq3qUrZ02YF9Ysj3IILxC3pDGIB4lAbIOJYTOgoe4ImTYiUR1KIbtFf1Q5+vhOo5j1FZZK2WCbKiKWg3UNXV2W7+MC2sF1hGCnaXMy+WHxg5uwb3c6WDVPuL5Mn6E2xifUbKkwxyaPEP4fgDg8zEfEomwiZQfk+ER+hML2/AFOkxIQpPEWGBypArzGQsLSYK+0rT1CLgD2JalWjbCii7yitW4j3KWCKCPEdJ2I9McRD1wjfKHxFxtwaPcHvuwWvcCt1KiLqYY0LgZaqci6SWHhVG8tDDNjsjyGF8rKgSqFWdwew4GBUO7i6BqGByorAbl2hTzX1cvdNHRxP74COmJhJEWCNgK6zAxjHMar8HMUDI4a9PMQjJGuKikum1WoQt6qy7McHXBmtOOoVc1JZSECLD4jDeYR6E8egcykGzGt/Bz2jMtmMna/5KLqNrA0L4IUVjFqtboCFC3zy0rzCTVy1F89R5Wp7XkKOQqYNfb/xHOsF4YNzbpP7i57TGSc28StZybEeis3GcQtElnNPcbQecW7uKHLGh56hXgQRQvJLyQaId2g8iX4Z2iAJV7oahx9w4mJM2Gh7g+GeMUBz+B8ZmvZNnr5WMHkhVxBLgFammBsjZ2QHwWBysQR/M4WPabiEPnqr3RFQKiHEP4pvjXGGSgeoPwQSN+6Y/qWgbcQDCM/4jQnkFn/afvfDr9w/rMyeYImuIRZXMccRDNQrwSsP3wuUP6sgHwNhHHME8wKroYy10H3KWvqLp0MDhP05+oxYzP1QNZ2jMOsEEAVW8sqaAXVwVa2hxLVUZaWyvN2Gy5hV7GFa9rAsigqutMuZJsjTCTUXble2IGpoeSJrngOA6ICw5gdsR0L6I1aTPcaTt8UrSPLklQbRLGdWyMsCjgfyYcWB8Lk/EVGgDhp7iV46qYvn9QCep6f8AP4gniaao7ghJcAL6nzBkMXnL8vbLh8KpD3h1QNrW/uIR2GRXXuG0Dlug2xSpkvQ3mHKCoGzznrzMa1tLk9sOUOEAQ6uXHKTItx7gwUQIA+tS4DvE9GUylSSnqUShpeRi0PwXCdWxotx0H9RHzltRHxUBK+7X/wCw5F/89zVa123+w+orY8o3EcCB6YYMfEGvd8s0R4ZfWF3DI/MTb6jr4AMIMR7YsApFDeNkLnE7iRUxAxKSq7TUOiDNQ84Qmn4b+xHizEDXxor1TbGj1KnUq4fxQyP5pg+oiRcoUDhNwDr2p+58Or3B+kOPuEP1OJ3NMNQDmRYqAFa1LbAckxMOFiwV65jknDuNW8Wdiby1CxyuFZmszI6alvphDqs5qHG4aq6g2+0QDe4jkNplRlwPqO2Riq43qzW0OHzEhuGEXmNVVQ+oubyynHggClZ6nmYnQQNl+ew9x+vS0HbKiy5iw+HNaiHcOW0YVJCd3wChTmIhbakyd2FemU4HFENm3KVoHKKXmKhWrDMyZVe8pyVLBEWgbDCGWSy54LjzH4DgdXDQD2rL/wAy5Hfa3QGMzW9wj5WHcQXAseepcS4kuBouIFtAvHZ8xFwloOmCM0YtLDq+pkyGT5ijlgUsR5V8mZgCvqLrgRpqwdE1Ms2ox3OG7n1GmR9spKRMXxGSXDAnt/1Dbcf4nxGIbgK9nw+GMGawSM/APzkyfr4zlmfUygPpihTExzpSZKxPcgi8kRQlE6IKEAq24losexgAhDU0/F3e2O2kKKDFbVKP4m+NfqWllsKgDFYh/D8LL2TF9Q1IxDL9j4zZqfoTEe49q6hbPMGMAgOBHMNfAyhRLHNyTAqtgrzEaA8EQEIcwKW1TBsTBCqmU8syzuBkE1iGqSn0wGc5yt2pgfwTENa2sEdQ5B83uD1OSMwvCbSUHIhg6FAaCDjhVGFKrsxplIKRa6/UDwPZzTqYK8e4sIFgPKtRWTCa7OmY8bbldsB3LsmBYH6DLK00JCUnHcEhZMgl99ROAXRWWOvTgc0/yNatNBX8ohgcAUe7gFNUAkEa0TNFDXKcxCAUoa89+4DOIMFOgfECPFeQ8XDDgmZ1PqAA4k1euLgDV1obO/JKLbdNJ0lArORf+SA6ZdEPM4eKUnpcBv0ESBKGzb8nZjdjGyA4fxAb/Kiv+9KOD9og2/kSPa/dFQOxGucRdsf64NfEM4fzfDIm4A+bJqh/TNvqLKbHmZH1AwuFV9Spc0QEBJjq9xGV8nBDOs+kpA1k/tgarHqCsqYwhNPqOoOhyHuRV95awx5mcYLh19QWkoa/UMG3yQhisRfhm6Ze6YvyG352cYf1hs+5l31KvZFRiNUQCYhoKeBxL2p0sdkqM2yoSKXA7hNrbWVjn4EtLEvqWAo4Y4OLmLwZ5QJayJmsQ5DKge0eCnKAbKGpgMhKtnmBwgu4MAjV6EFOdxOC7RsZUvihv7SOAIyu/EDOGM2PiZI7QV+UVqyxGkmtrAUhQc0XBChItAZMu454FXcuUE27DjEc3NXqDZGIlQRHcLfTGVrGDDmvFwivDqiZ3ywxiyIkFHTlWeK8SoFIcno9RoGXTjPB1HZHJ9brqHKLqSl368weORNb4RZAJg/S6gVkGs8WaOSjt2SwsFAXPjuIigZVSekCpi8r+kxiXwj9BDVO98eOhKZm+XMSwvm4I3fplzPf1EL833Lf906J2mr7DE/b9YK2s7P9RBxYoSeuZx0kP/bgwh/FMfgGpTcUbmsPxaIf0Tf6m2KvZMpC3BcBhCbCg3LRtG6HVxTSYGu8RRZDrdBArENuD3L2lAvUoxkIQ+E/xMBVe4hjIeSVQtEIrVTKGj1FS+YIeooG0Vj3Bj6m+DOD5J6PcOfqa/cZ+EX5polqQS8BBlFAuJYNLLyACKDQ2IbcSs5jlQHqBT5bigRiWGeHmWCnBL64UGmXbCxVk2FgetGC4Btc4QArcUjRYVTuEe4DlHcZG8hVFFGyl/tcbHFa8RBsae4GAOlmGoBfUDjRnu9S0yzFNkq3wF8TBwJm+F9Q0J3LCoJYjoXO4apyOx5jomdcQv8AG+SN+3hRi8OnL5QqQlDKvcqShUmrcQMQaII4xcqxR8iHlXwbPtMh6sGa6DxEioehE5riDNOlLDweYt5Ktr4IqEagOPbzHTFBxObleFstk2wpsnCwBzFGZ5tPJg6eZyLz4iXer0P9lgTlbtYoKjihp6hdIzUPikw8veEuBdjkikaFxI04hOmCjQZBslxdqvW5+yanxv2Io6Jr9TRhWoXDQ4iNI5vP1NsWTzFVvENFwWrRUEMYVAHa4RxXnXv8xv8A4FWP+Yg01cF71e4GClX3jhlkaIu4wFFMDHuoQ+ZikrF7messfY81HR6mPpmUNHqAftmBfCOF5epl9pq9fDsg3qtfb5zpm31P7Zu9Tf7n9M3RywQyUZuIxSJIU1RX3BIxaEiFsmYwAXGQHOpSxtpLZeKiFwziXmmUg8u2bXMtc6SvwnB1Ut7xXQCKSAUnqbXYyL8XCIm5TAIp487vcqukQwRZvkFMJQ1tNIoGajBPOzcVdG2RqN53xhf4hYx2Xkgx1VLT1CPPlYZiMUci1O5sSb1B7XcWvRyePJL4bVb6HBFbWypkjoce0vB5lmYA7N8PEqFHQ35rNQAoSlNAQQJVZ/S4BFkPH8RkIMlbAiOVzgIqJDLteXUdt/uBf1c3wFR4I7S9Ag5ttYD7h2g+oYBWJQdw7objkhRSsnDL5OeBxKdad+YanGENNbcT3L15B6VNPhfvfF1TX6m6XjLWDZAkaz4+z1FF/mmR8RFLg3KGNgSFZKxOMZlGA63X+44E/MK7riw+oIDL0l3FCSsVBCdZzqCUcQh8kAyurhamKwRnLdy0LPubfibI1eoB90wlSvP1MvvNPqbJpN0/e+HRP6Z/fNvqbfc0+oyqnKYyxUtwZC6C+WFrKC4ZVLUSMo5LJLXcBBDs8zi8y9azWIDJaMpuVlhIBxmPqZAwpqWrQM8MXseGokMLUyxSi/0ClhZggCDyAb0+0s0nDhXED1FFOxgTgBDpjGvAhthGHRGY1UvC77VCEiZVGLUhGkTUPAE3wHqKaLHECXJQmC9sTMgRxrCycEYB4hcCOsE9TS4yr3TywVW2+HxEoMK4b0iBVm8UDqDSvqhl+4NFbZwrcFJFmXgowRwUZNHgBKH+MuCc/WIW1zbNss23rHc8oD4jo+cRwTqM7xKnlnoVHFnI18GhzAJXw3zKqWtvs6lQDXZDtNwVDuO5apMTIcw+3BFN80fAuWuWkNI3bcqdjmDBMvXHl6+DD2TL6Q+yzEJwV8nqYEANlaruHUdb7eVdR4AWfWrd93FpLSZ7D3MN0EFg9TUOG7DeCBakCr4hiqEPnYIDkYrhzAlbQ1xpKqXnaFmw8PUFQvMtScTL626dSwYuxeyK/tNfqbZpNnr5zq9w29QY+4P1m33AseoNLcxZ5XLxCSmVRWmauLAwo1CoI72l1Lp4GN5sQHwEWjmMQ2iDYkyFjWDVbuFXgBxI5jN3M0ENJbXTPsZIICxkXZyRO6ftjhhMTq/9pQZYIz94dqIOp5ZZbVltxMQtnFxYCBkYiN+gw1dW59EUnlEpDuBkCUnJJXESXVfTNbWdUHtiDEQXsatI99BgB5WWlFuIGqqBEs1jbaJVIoY9sEPGLCFfjo5CAS28suWSiKag3Ym9qz1BA2A+i3aEGiFsHcK4PMIECVWgnKRXagFF1xEYtTvlWP0rEe3LOgsSeOC2cCZB2zOjbH6Y7b3mMIEljBiCmOfaJU4tpPMyUsul4lkkOl7V9rcU2zR7+XsTKiaiqMvcp0swjiXj4iy9TTHk8z9SH9kX5FAk9S+NoRKQNzk/C60qqiLaeRqj6hQ2dLC/UeVTm0FAXtTtlKqeqJ+IVnyW2IBPQgswemGMNsVyiMOGZu4duMRCVUrB5bl8IdMZvQ2xW/cWHqbY42TT8JRBzK8IxNMbjLTiFQabh4HiBS7Llh9QVrExOInMOfm2GOyYxxKVwwPXXxios4ucZxH4nVQyvEqzDbMJBqqhJxqBmkIDnTBwYaq+RDmPYHiBSz47mUtUfDg4RHjli2yzoALUi3lP0uHzDZkCahxYNg4lvh2ji+o/PSdFTCUMAcoQqhhGkSxv7iUMhnDiZEEZeYziXRORbwLIcwaLuX4MxBCqdBFndlQPRXo8y/mnZtysH8ULJC95lBLh6OrAmvRqlvZfRM6Jny/AfMYwiXlch5KzDXioxw5cE1bPKcdzQMCghpvbuK3saJceXEqgOCGOvI39EZpnfvD5jDoRpvuYNr89ySoHMwWUu0FsTmb82v1HN80e44qSKepYgeYdw7RfUQlwxX6pv9R4z9mK/rMiO4YqpCZi5sFqvQl2EobIkaaCgJfnZu5ZZqTPg6l7yLrZLoCPZZxKUHIktJ14KD1MNovQlwZgYDMHmLUFeILWDljZxGiAv1FRjwR2nzNHqCxxmBi7izi/SPKFj6i5zZFnNfwipalBve4vYiMgR9zi7ncsiNYTcTY0RLowMVUIYFQ6SGprLkhcxXQcsEu4bmkJL1DqyBTXEvBVjhaADcwZQt1Aq6NoYZnJBcj2TmDySuiAUCwOz9R4aXkLm+T3wQDMZE5YSQXC6QYWNMkAw0yxfUWTclblmBtJUzk7MkVUO24rBFlMtv8AOK7qWaRk5FGVmUay6INulsnZWPBZxsn/AII9dVQKtfI+anQyXlnJmwcdFHTIFL5BoTbMgrLgdmzzFFqqGpzJCUGSo5Hr1MGAjRZ0O6lVLhcF1BMAeuGgmT2wepmAx1d4EVJ4lWvGYpodo/XwaOyKdxylcZ/TBOzW+24/qY7Nx20zW+3gjtuOPKA67mU4QOmiEl1jtr6htNLhXBZi8Ifxx2vU1+5v7xjBalQZUEJdW8wOq3doZxu4MO9K5dj0wzyLIpXzFUX6z5/zHCerTk5mqkprIQheCN5+4TC72fuVVjtnblP/ABROxKMwPMtqL+SGi1CNbxKks7uPco9QLEMcT+2aPUBa7gAVNkdfWO17lXQFZWiGlk21kiziymr48A8xa0XzFEWHhjARX7hZdiaDEr2wsLtWS96QqiVmWFOvihqVcF06Y7cGASopBxBvRK/LLZTFGyLjnYLGAku8ML5lF1KGCdKUsQLiz+EBLFr5RNCOxEiBCxMCrQxcwzMIFUxLBoHLMj8Au8ITQsQOqhN2EF4lPgjlBLILKqsVC6s3TrOJu+QcBxctWWVefgSqYvmLVw+IUWEAMU4M3Kuf5iKuBmBCs30JYKgsqqHUyhtDbE0X3EKNZttOkIDGRhEHdobUQiWl8d1ElWsV9GvZuEQoLLm+YYvBFYOwTPqXMxuSwZesSvBFAmsqOXEz3VtX+pqA/uy1Sn1CKGmNx9koQGzMjUrN4+6LuDqLXUoHaG2EnYDbcVbyMeoqgpkg1tMw0c5DtRlbvAgYVqs13CaWJkCGbf6mif3S9iwjl7MFw4StXxjr1FXMe4C0oPWIiCDS4EPWGsYikyXLYdO4ZLDYvLjEQEkgOVDSwD1A6EHqsx2yGAJshtAg6OOaj3Lsjv7zT6n32UiOnKvrFbfMdcixhGAgU7Lz7R5TMmj4P2oSs8Sg/MIylbmJvEYGoD8YJAEPQFqSrO4alMsRLYwO4piVBRkhxDR0MJg4mBrEdewIzcBq9G2M1RMOBQTYl4APiH5u22eYovA05hMSOlHxNd347XRA0CvBETHFYsKNw7QYhyxiJ2rsItP0RFIKlQUmKkZ8qx0EYk16Y9YXBgCMOKwCZHlvzLQycBkHDLpbOI0sl9Q0JRb29L8QkXrvByJW1titAY+2LP3kkFNwYCtQ2pu3tmc+w7e1xtSYpnFqukugCrKm0CjaRMi5K8wbYAdkTHhKlTBVrBLmYXYOiNz6NwtvRb7jPU5V17QBVXkUWJl8HJfMFa/oPkgbvkGNHoGPkj2s7Xz4iFOSz2/8fU4SqFRpiBuONLAry+iMsP8AU+uSldm97ZkyfmIrm2HiYiP8kp5uOIKajTQP2hFBEQBnNQL1zklsZvmMzpqF9URSsQtVNDLxMzUXpVwPbmnol5WS+Y+qulSSweprbOosOv8ABHTjzMDoxjiiBIZiOMbeolK9x4+pZLbKzD8ykgjaniWXlMH1HaLKZEWPx/tRV6oGvEIeYUMLC9lmiYkQDEblI07mcaqZkNMLUWEr61cs2lxeJmY3ZgmHiEsOoI0ZuVxFuUXJIGzLSsFC8yvTImRxIwCqgLYXuEaqHq6upzaxiHslRBypNmIIXAljitJAu9kEwJxzggtaV48zniRZdOiBRVdhB4bLbFDqADSmZTqLBlLtkKmJOpWCUoFWt+JDBBQCVFFRDCmoSBUiWh5EFFICkWo1+ELAVfntbohadBRYj+DUEdqGa1ldRh4l4HbfLKKCyu/R9R5pbVlShlbusBFQeM+ogn3uBBpwFy8scEWYZomxllZQph/8c7TT+wlHMMkBnRDk2fiPPYC9jKfpEpuJcGqX4gJ/TKeJZFauocos6JUMz8hFcmz1MB7n7EfEVebiGhzDkd3CCsCwr6CXgMxQZea5lM5zU6Opnc3NsLzLFJYbuUwNRWqZlHLDvw7E8yHZh3p5Udm5VWr9zKFw5is1q48fUbVhjtQRGR+41rWOpvHqXlmbFlHhFrHV3cXOuEF3Q1MxzP3IRytYiOJcKall+iUORlqVCUwvOcx85ARANxjLiBUxbKlwigh1Q6pbqaP/ADKrpC7m4vK7zEbuxGMrBEmxqNmm494iwnP4yj86sJcB4cNdRCB8oWzcIYjRPVorQoxUZPWxdxMzOBuisxbQFA0u5sAUXNUwV6mUKcS3QY1wECWOcRUX0XKeofpG4Jjw6z2lCqgciGyP5STMDm0fcNRUtbY+q7MpWvRl29XGmgkrgm3tiH22GF3ydXBr2xWZp9w0vRlHfanCLwnlgzG1SlH0I4i0Bul18NMNxUSmGWo+mHC5A/2KvID+ptgijqzP9Q3ra7vR+HHxcybgRTA0Ih21LaWqoileZRIG/Myqh39TX7i/LMUwFDqDvkXuaK6jLhNFd73Clrorocx4TsvD8QjR7hqdQp2wxaQ4EShvNhfB1k8JPCnjnjjNUrwtwRaUzFZ9xYzZLzLjhzhS9zIQgfglCm2LQD6goPUREcmOWkEjvmPoUQSLcwafgAX1FT5vfUHRqK20jExVwSoRkjItaxiCYuJ4J4vgr4GFkahvURFuZS1tzKaFUaoL6g+kOSNdB3FLKvGItT7nMNL+kogMzqz6iNkRfBGKhIXhjrmVRo99ReOsoXj2cxblULIDY7hyC026KnmNT1cVrxACEZddmYIChocpky11A1rFWvtgUEkbEXDECGxHkBEAShsMFuyBS0lGwtuzh7jRC7/3leSZobsX9zQ+EHsEZavMmUyNeCOodFxR5j4NyVCdQ4whdFDySaZk+kW4DLpvylB5VL9VN77KP0zXae1yr7J2XH+O/TE2WyO1CNXx6H1LT6ix9xCiKi+47gWUf7xfnic3gmYsClidVFOrw0YDoijt7V5muIMRKNRJVIJoJeJX5irn7l6aJLkMH8Bh8bu8w/qiw9xWAziOVODdZ24lecAuuCIS3AjS8RIqpczBuM8/qW0thQUO4IlE4mtlUdiw7IjYQ7RiIuGVu4HjIO1nCQfoxNgBGIvEQDDSOXUqc1iPn8Ce41gzcWcw2BnKhDyEPFCZ8KQYrwjyCBaIRBG3MGnQwoPyIBpgPKgHVcswUDoqsf6w4dEAwjQDD+UazXjPLBZDLGwYX6lkbpfKdvxLCFg2WGAyiZuKxl3yx2CvkOGWItPHCkIDU3EDPqFu6rytBwfqPB7TDfjRmLOYakbawgWqpku8fqKLMHwaT9SOliwTiGk0I+5Sk0f6nVL3q8xqm/8Aa/4Zdi2B6sP9S2WYvA3L0IvSR2JslPk46hNyJnvcpAYbgsAV8oGweYbBKYM3A14TdfUxHhbleAU3DDIrB9v5iDl+YDlKFWjLllv4kv4nZ7hgYqXACWIWItdkVhn1L1MeWC6pZt2w6wg1EJ4Lg+WcCcJhK1SngmQB8wwQmHGoTQGYsB2jBiZ+wpQSWhGZdRTDba5iTdQ9bsXBiaalEZIjbamgmWeUq8sURAlXM9p55e9st2zyw9p7Q84ecV5l4KLl4pGwPxBEu7cfKZP5iLryX0XANMl4huKr23mBqYmoF7wsPgKAU2YezREoTAA4Mt/RGEUANpas6iWzYdrdB1MjmdklJ6ZqIDTU4nmQEkyPtVo6iIEotNoqhO1gKGbTRRv7m/3PMymYaSmDwyWx2wJVvk9xTbDXwRt6R0pmIK9hPWSO27T+WfuJDV8I7TKAUP8ANCZagJmU5lrmvuVBRGvSO4X6hbaepfw6jOtFVN1cV2H6iCDYIeABBUKXslnovmUVS6BAYjiDB8X5Pg18iqoTkiX8VPMsXjN0XOPJRuwmoRmPZ+payUjVswvUQ1c+oAGpLkKyqD6hlLTKKMV45ibcQWEmLU3E6RA0lui5pA3Kcy2D40PC5fuW5YWZeYkywvMYGF4ivgrzBlrpiMEuvgriWzPctKbSeQhQ/LObLD50/uMcKp9Knd6XlmNggN/4aiRbVf0SwS3IO1ZRW66wvV+YJ1yxz7PU6tZeW4VYYDdhAhS7AdD/ANTO6SxVUoQJKAHF7Ms5wsLAloxaARnYrqGhModN7TMV8surT+KXK9/EfhhuP9GEubCbEf1KrNP4tX/JcV8n6S4vLn9YzBmzfcCokGYLnIwSuZiVXczjEHDgl1NVqFvEeITrEeAThM4VfUVhXsDi5xGDGjHGEuHwfNw9whB7nGyLeF9wFgIlglzf4AzB3EQOJjtpTozMJ5lMKgFLxK7FirKCAUhtCnzMbBG66JR0RCxNTeBAEcYi5SolhBrMUmoUYd4iAeJjxErBKmGCDSriO/EVMkt1GMoLKW5VbYJ3F6ju2DfRlhhOPyQGzmgeBjLqHXQLqdXCHWDGivcfuABMC/5iY0HHmObvyB4h6YfzUMzX4KMR2K/tljul9FEVmAU6xObsivxLNuRvDNTA/BLu8X31ywzlW/qCKOaQUfDDcdekYUVVlYPe5/wJBafoY7hTW9URVNfvj+qnMxn2AX9PxBvMKspBSFMuIV3tjQsLyS1puIMMZkhLWbcQ7iniWa+gj+t+Yfhi0tB8Q1FmDGjMYrKNAuR3Bg5+bg/E8kCLFbhv56jIszZkHwIjyhOJS3Ct8ROwkVeZ8woCFkELWI7KjAYLZNgiWJ9yuAJlxUFGCMG5dpLtRYaW4PK4yZgamOo2uIIfCBUqRk6hJluAY8RM5iO6lpxUoNQBqVVVLiEcEyUjKRK6ICtShOiKcS1mMvW7tzFqbxp7PwSklgR3jcDtwPGbY7F3/TUyXmGdVQsmIq/tA7wIn4gH5KOVTH4gE0RwczYRt+MMAIw+vSwkNEHyxHeaH3LyO/8AUrZhh9kYO3AYocmK6R2uyWTyUqCH1R1DbfywczfofgUOQrY+8TYw6+QDL/bNwIg7Ci/uBCz+amj6ojYY1+3l+3MewxxiCu5m8oOagD18AplCYm69QSMoxbGWAeTKARN6wnb9zPH0QBv7SX4XwdRXNo8PxuTe3fUucv8AqFoQg3OfiqSHDLqPJjUCVgahGjEbklcp9QWY95QsKggOpihfiIqtmVwSURbI5tcRc3iVQxcoxgkxBRZC5EfJGeBOyFbg6MCFsrljBC7MSQniNQW6YvOKKAVYSlywSuDwRTiOGIBvEvMQssWUEwyhyvx+U8c8RKaGPem9zGDHsOITSjrIrtgNsMb55lB6rfOiLVbY5BcTDNlF9Gf8hVVn1k4jbDNX0Yl+VS+hRDb5Xf3O8nD4CfaP2IqT/u1LyhkXFlRBFOt9pZLBO2r6Y8IKD9Sk8Db6lisdtQ1CO5cdRn6E3jihGO2CTd/+FTMChPD/AAAX+SJUDtO/APPc6MLzLK4jVgV3NZdqoZdpZFEubiRoBEiuUTYLl/C2EjrfoSisPECUHiK0Am7g1u4YQxXUU1lV3FCQL0XEhFsmpvAMRuvnEEwBwxmGnRFcEyjBHpI2UXQRGfU1HdMKv1EZwz3Nqn1LQsS5tKENOmWqsjGIm4LaxgLxE2wYqwiTObRN4fIgdQiBhoic0GGLha5DxGk9pA7kFTMQM1HTBgYWuEwIMsgq8wmzILui8CLpLaYamUFKMQysQ3MkBbq4NiilDiaZTEQG0j2mPNjsuA4R3onAMMNxNbgrtlaxbMqJjUY8JYyl7xsoQn4gVWuWAXhyAZvcaapBuB5YiAo4CefxCLIui1wvuC7VCcWxDupfKUt4naovFtSiMXnnMG2CsF6ZYBwrPEEgS0+rws1EU1wRRu3+cP7mJ9ywOp34K/cDMNts1KWV4tPJEBAncDqOppH+Ga3FmLCQnwKjkuTsuiFOrybst8llg3iiIgzZqItqQeVytkuAtY/BM/FyiWTIG5YYIWbqIi0XECjC7gUTiZoGzPEeJaHaZiLZcDEIw5i9ZsLYIUADjEpgdsucXADDDRSbNfURhZ6h1BqVgkeIEaRBolSkFU0cIsjfEu0mGuigCmpYow7laKjFwhFuCUwxostF2jVEqFMSxojVguXsE5KJrkW4gPErjdRGX9pW1uA4Yh10mRJvRmZTcytLjJQYmC0gfEW6BePgUbzL9kNg2ETlctgMIWuYgZg7ghG8ShiiWPBBLi5SnGMbA+xHcwrvTcJKioXplJv/AGRt4j+Z+MJqs9EL9ynIhNFQhYQmpcoba8zDZQW6q219znHrer5ZlS0gWtG5aGQxgglF2mwtkZGvsbTEtAao5I6ZMT6h3dpUwMEFjA/N+nBG0ctarUXVkFXBGrCX7CGXiYeyGkkbQuN2LLNtyjELy/3E0SDdQuFzPyJMMgtljTUsVMdyiBRywpleYJoFajZZR2zIQRgUVtmEXPPEvr50ZbeAl+o+4LD+aXwy/DN8JKBA9ogMkeScuPMzA+I3bmYKs8xxucewWXWzb1MvKdwrHZBGco6UEiwIx3GjbMoSUS30jUoTxAF2MahECtRDS4s0hbAIByP3EO0VlTdILATLMVENhDCgKbTE2wMDkEKZCA6EO7VNyZQ1nKERsiRkIpwYGwCMuePEvFn5jpTCGGkIaRYvjBBcLMQaTWRLYMOBRlycCy4JcbCNeWZKiiZpIHlP6pknQTORAl2Qltkv8wQmO4CECzu5ZGjgJnVNWqlNmaWj2lZxHV5cq3qKBcBEVaIR8K+4K4Kgx7cT8qMDmLE51z/hgdky5KmC1galoDUUWr6gGlrCDDDpQVuKyPZEDDK1YkA5AzLUYRZCINXC0EJlkZj0mHcr1B1RM6w7mR2vDDYQMXMrkYpVYYLEWG+mCEDyS1vLwuoS1AQJTeLi0x56pL1tjGaXcA6kRIxcVCVhYSgm4qKLZatklLwQT0dqJoA/ERusU4H4ir/GVGEItwxhhxuoUDDQJhhf1KMOo9juVQUIMwIqltRyrH3M6t9ytZ/cG3/aEW18R3TFm7EBd0WrcwNM1FO+byx4gabzJAjNQwhRpNtRLMtjt2YX1L4QGaxjXAx+kbtoQWAv6jciovrMtlEVvU2DqB34qfr4BZPAngIRxpDXwyoCSnUdRz9BHyRYC4v3FWLloWxyxAADiKoIbxxGscB/0dwK5JvIW6oXWsAcRLsgBui/Ua3qYG5otRQbmPFQWyGeFcxIHUYyqDFCQKtYLhEMkxTeWW5d9sQS5rEaV8iU6fuFmrllWoALAvuZ0tU5hlvcUC1ji4YUxlW3AlA4gYCo29xKQWFOk4JMQVBaUYLXOMhRqYanah7Eb9IVaEaGGAdk2riEFiA7I1pDAJRmOCAoajBhic1LYYNlZiUlQjpCDgjXFspADUuyKyDAqoRCnE5jqJ3LMgZ0U6qPUQK1FCwgQoJ1KOES3rJdZigldXDpxNSH/wBvE/UT9+fsEdnp/U0mkPh18M5mk2mp6Td5MImGxW5iS4PQGK1Gy8fDumkwo6f2jRwxXv4CEtiq3FGDBXSjyMcLUYwYSFi5aZS0yzA3qNb3AaZaZim0x5SIS0WwiGRGPHcKoGJeZn//2Q==';
+  if(COVER_B64.indexOf('__')!==0){
+    ov.style.backgroundImage='linear-gradient(180deg,rgba(6,9,16,.5) 0%,rgba(6,9,16,.82) 78%,rgba(6,9,16,.94) 100%),url(data:image/jpeg;base64,'+COVER_B64+')';
+    ov.style.backgroundSize='cover';
+    ov.style.backgroundPosition='center';
+  }
+  const els={
+    mus:document.getElementById('volMus'), sfx:document.getElementById('volSfx'),
+    vox:document.getElementById('volVox'), chk:document.getElementById('voxOnChk')
+  };
+  const labs={ mus:document.getElementById('valMus'), sfx:document.getElementById('valSfx'), vox:document.getElementById('valVox') };
+  function refresh(){
+    if(!window.DQ_SET) return;
+    els.mus.value=Math.round(DQ_SET.get('mus')*100);
+    els.sfx.value=Math.round(DQ_SET.get('sfx')*100);
+    els.vox.value=Math.round(DQ_SET.get('vox')*100);
+    labs.mus.textContent=els.mus.value+'%';
+    labs.sfx.textContent=els.sfx.value+'%';
+    labs.vox.textContent=els.vox.value+'%';
+    els.chk.checked=!!DQ_SET.get('voxOn');
+  }
+  function bind(k, el, lab){
+    el.addEventListener('input', ()=>{ DQ_SET.set(k, el.value/100); lab.textContent=el.value+'%'; });
+  }
+  if(window.DQ_SET){
+    bind('mus', els.mus, labs.mus);
+    bind('sfx', els.sfx, labs.sfx);
+    bind('vox', els.vox, labs.vox);
+    els.chk.addEventListener('change', ()=>{ DQ_SET.set('voxOn', els.chk.checked); });
+  }
+  function openSet(){ refresh(); box.style.display='none'; panel.style.display='flex'; }
+  function closeSet(){ panel.style.display='none'; box.style.display='block'; }
+  document.getElementById('btnSet').addEventListener('click', e=>{ e.stopPropagation(); openSet(); });
+  document.getElementById('setClose').addEventListener('click', e=>{ e.stopPropagation(); closeSet(); });
+  document.getElementById('btnStart').addEventListener('click', e=>{ e.stopPropagation(); startGame(); });
+  document.getElementById('voxTest').addEventListener('click', e=>{
+    e.stopPropagation();
+    if(window.DQ_SET&&!DQ_SET.get('voxOn')){ DQ_SET.set('voxOn', true); els.chk.checked=true; }
+    if(window.DQ_VOICE) DQ_VOICE.say('Давина', 'Проверка голоса. Здравствуй, Акихабара! С наступающим Рождеством!');
+  });
+  // клики внутри панели не должны «стартовать игру» сквозь фон меню
+  panel.addEventListener('click', e=>e.stopPropagation());
+  window._dqCloseSet=closeSet;
+})();
 </script>
 <script>// ============================================================
 // DAVINA PROC v32.8 — процедурная скелетная анимация Давины
@@ -8148,9 +8957,14 @@ function updateDialog(){
       if(G.arrDlg){
         const d=G.arrDlg.w.dialog;
         if(G.arrDlg.i < d.length){
-          box.querySelector('.txt').textContent=d[G.arrDlg.i++];
+          const lineTxt=d[G.arrDlg.i++];
+          box.querySelector('.txt').textContent=lineTxt;
+          // v77: озвучка следующей реплики цепочки
+          if(window.DQ_VOICE) DQ_VOICE.say(G.arrWho&&G.arrWho.name, lineTxt);
         } else {
           G.activeDialog=false; G.arrDlg=null; box.style.display='none';
+          // v77: диалог закрыт — голос замолкает
+          if(window.DQ_VOICE) DQ_VOICE.cancel();
           if(G.questOnTalk) G.questOnTalk(G.arrWho);
         }
       } else { G.activeDialog=false; box.style.display='none'; }
@@ -8172,10 +8986,14 @@ function updateDialog(){
       G.arrDlg={w:best, i:1}; G.arrWho=best;
       box.querySelector('.txt').textContent=best.dialog[0];
       box.style.display='block';
+      // v77: озвучка первой реплики цепочки
+      if(window.DQ_VOICE) DQ_VOICE.say(best.name, best.dialog[0]);
     } else {
       G.arrDlg=null;
       box.querySelector('.txt').textContent=best.dialog;
       box.style.display='block';
+      // v77: озвучка одиночной реплики
+      if(window.DQ_VOICE) DQ_VOICE.say(best.name, best.dialog);
       if(G.questOnTalk) G.questOnTalk(best);
     }
   }
@@ -8682,16 +9500,16 @@ function buildCity(){
     // проявляется в сцене встречи «Песни первой», разговаривает, пока Давина
     // собирает искры, и тает в финальной сцене главы; Дух будущего проступает
     // следом — живой мостик к «Песни второй». До своего часа — невидимы.
-    {k:'npc_spirit_past', n:'Дух прошлого', path:[[-10.2,-155.6]], spd:0.001,
-     v:{h:1.72, hover:1, cap:null, lookAt:[-2.2,-161.4], hidden:1},
-     dlg:['Собери то, что осталось от моих вечеров: пять искр вокруг ёлки. Каждая — один вечер из сорока.',
-          'Не торопись, Свидетель. Спешные воспоминания тусклые — как невыключенная ёлка в полдень.']},
+    {k:'npc_spirit_past', n:'Дух прошлого', path:[[-11.4,-153.8]], spd:0.001,
+     v:{h:1.72, hover:1, cap:null, lookAt:[-6,-158], hidden:1},
+     dlg:['Каждая искра — один вечер из сорока. Не спеши: спешные воспоминания тусклые, как невыключенная ёлка в полдень.',
+          'Заблудишься — подойди, я подскажу. Мне самому интересно, что ты найдёшь.']},
     {k:'npc_spirit_future', n:'Дух будущего', path:[[-2.2,-161.4]], spd:0.001,
-     v:{h:1.76, hover:1, cap:null, lookAt:[-10.2,-155.6], hidden:1},
+     v:{h:1.76, hover:1, cap:null, lookAt:[-11.4,-153.8], hidden:1},
      dlg:['Я — Рождество будущего. Не запоминай моё лицо: оно ещё не решено, каким стать.',
-          'В сочельник аркада у станции включает игру сама, а с этой ёлки в полночь падает первый настоящий снег. Что загадаешь — то и увидишь.',
-          'Пока город гудит — гуляй. Искры на улицах — это чьи-то несбывшиеся Рождества, а люди на углах — чьи-то несбывшиеся разговоры.',
-          '«Песнь вторая» найдёт тебя сама. Мне дорогу искать не нужно: я уже знаю, чем всё кончится — и всё ещё надеюсь ошибиться.']},
+          'В сочельник аркада у станции включает игру сама, а с главной ёлки в полночь падает первый настоящий снег. Загадаешь — увидишь.',
+          'Пока город гудит — гуляй. Каждая искра на улице — чьё-то несбывшееся Рождество, каждый человек на углу — чей-то несостоявшийся разговор.',
+          '«Песнь вторая» найдёт тебя сама. Мне дорогу искать не нужно: я знаю, чем всё кончится, — и всё же надеюсь ошибиться.']},
 
   );
 }
@@ -9223,11 +10041,11 @@ function spawnGhost(){
     glasses:0xC9A24B, beard:0xE8E4DA, chain:0xC9A24B,
     cane:1, knob:0xC9A24B, neckW:1.14, sh:0.006};
   const w=makePerson('npc_maruyama','Призрак Маруямы', [[GHOST_POS[0],GHOST_POS[1]]], 0.001, [
-    'О-о… живая девочка с кроличьими ушками. Прости старика, Давина: я сорок лет любовал покупателей — привычка и смерть не разлучили.',
-    'Маруяма. Лавка моя — «Маруяма и Куроганэ». Куроганэ — напарник мой, чёрная сталь. Куросавой звал его в шутку — он не смеялся. Всё на полках: приставки, картриджи, диски.',
-    'Говорят, я был красавцем в эпоху Сёва. Аритмия и налоги доконали всех, кроме осанки. Смотри — спина прямая: умер, и то красиво.',
-    'У самой стены — «Davina\'s Quest», 1988 год. Ни одна душа не сыграла. Экран зажигается без розетки — она ждала тебя, не меня.',
-    'А телеящик вон в том углу я сам приволок в 89-м — и он до сих пор играет. Сыграй и загадай своё, дорогое. Снег идёт — значит, я рядом.'
+    'О-о… живая девочка с кроличьими ушками. Прости старика: я сорок лет любовал покупателей — привычка и смерть разлучить не смогли.',
+    'Маруяма. Лавка моя — «Маруяма и Куроганэ». Куроганэ — напарник, чёрная сталь. Куросавой звал его в шутку; он не смеялся. Всё на полках: приставки, картриджи, диски.',
+    'Говорят, я был красавцем в эпоху Сёва. Аритмия и налоги доконали всех, кроме моей осанки. Смотри: умер — и всё равно стою прямо.',
+    'У стены — «Davina\'s Quest», восемьдесят восьмой год. В неё не сыграла ни одна душа. Экран зажигается без розетки: она ждала тебя, не меня.',
+    'А телеящик в углу я сам притащил в восемьдесят девятом — и он до сих пор играет. Сыграй и загадай желание. Снег идёт — значит, я рядом.'
   ], v);
   if(!w) return;   // модель ещё не загрузилась — призрак подставится при следующем входе
   w.obj.traverse(o=>{ if(o.material){ const ms=Array.isArray(o.material)?o.material:[o.material];
@@ -9249,11 +10067,18 @@ G.questOnTalk=(who)=>{
   } else if(G.quest.stage===5 && who.name==='Дух прошлого'){
     questToast('«Собери то, что осталось от моих вечеров. Искры — вокруг ёлки»', 4200);
   } else if(G.quest.stage===7 && who.name==='Дух будущего'){
-    // v71: разговор с Духом будущего открывает свободную прогулку с ЯСНЫМИ целями —
-    // раньше здесь было безликое «побудьте в городе» без указаний
-    G.quest.freeRoam=true;   // updateQuest (стадия 7) теперь ведёт счёт искр в цели
-    questToast('«Песнь вторая» ждёт своей ночи. Пока город гудит — гуляйте: искры на улицах, разговоры на углах, аркада в лавке.', 7200);
+    // v71/v76: разговор с Духом будущего открывает свободную прогулку;
+    // «Песнь вторая» начинается, когда игрок вернётся к главной ёлке
+    G.quest.freeRoam=true;
+    questToast('«Песнь вторая» найдёт тебя сама: гуляйте, собирайте искры — а к полночи вернитесь к главной ёлке.', 7600);
     G.marker.visible=false;
+  } else if(G.quest.stage===9 && who.name==='Куроганэ Эбису'){
+    questToast('«Почему они ко мне не приходят? Я же даю работу…» — Куроганэ смотрит на посох. Двенадцать душ ждут тепла.', 6200);
+  } else if(G.quest.stage>=7 && who.name==='Дух будущего' && !G.quest.freeRoam){
+    questToast('«Песнь вторая» найдёт тебя сама — вернись к главной ёлке, когда будешь готов.', 5200);
+  } else if(G.quest.stage>=33 && who.isCab){
+    // v76: пасхалка эпилога — открытая дверь продолжения
+    questToast('На экране машины: 999 999. И в щель падает новая монетка. Игра ждёт следующего человека.', 7600);
   }
 };
 // v70: искры-воспоминания «Песни первой» — вынесено из questOnTalk: спавнит
@@ -9269,6 +10094,254 @@ function spawnSong1Sparks(){
   G.quest.sparksTotal=G.sparks.length; updSpk();
   setObj('Соберите воспоминания Духа прошлого (✦ 0/5)');
 }
+
+// ============================================================
+// v76: ГЛАВЫ 2-4 — РОЖДЕСТВО НАСТОЯЩЕГО / БУДУЩЕГО / КОНЕЦ ИСТОРИИ
+// Дух Настоящего и «разнос тепла» (12 душ), семья Судзуки, студия Масато,
+// дети под полой; серое «Будущее» без снега (очередь, скупка, пустой стул,
+// ограда-пустырь, могила); финал Диккенса — «Искра Свидетеля» и эпилог.
+// ============================================================
+// v76: персонажи глав 2-4 — те же фабричные модели, свои варианты; скрыты
+// до своего часа (showQuestTalker/сцены). push на уровне блока: люди
+// материализуются в общем цикле makePerson ПОСЛЕ загрузки всех моделей.
+peopleSpecs.push(
+  // Куроганэ Эбису — лавочник: старик с тростью; спутник глав 2-4
+  {k:'npc_tatsumi', n:'Куроганэ Эбису', path:[[34.0,-181.0]], spd:0.001,
+   v:{h:1.72, male:1, old:-0.2, cap:null, style:'buzz', hs:{t1:0.62,t2:0.6,t3:0.5}, hsBackOff:1,
+      beard:0xD9D4C8, glasses:0x50483E, cane:1, knob:0xC9A24B, noStrings:1, neckW:1.1,
+      hidden:1,
+      tints:[['HAIR',0xB9BCC2],['Tops_01_CLOTH',0x3A4048],['Bottoms_01_CLOTH',0x262A30],
+             ['SKIN',0xD8C0AE]]},
+   dlg:['Сегодня никто не звонил — и всё получилось. Вот это и есть счастье, оказывается.',
+        'Стол на четверых, торт везут. Заходи, если по пути. Я больше не закрываю дверь.',
+        'Юкиио пробует дно машины. Говорит: там звёзды. Пусть проверит — я подожду.']},
+  // Дух Настоящего — гигант в зелёном (ростом с фасад первого этажа не выйдет,
+  // но 1.95 м и hover — «выше холодильника»)
+  {k:'npc_spirit_past', n:'Дух настоящего', path:[[-8.2,-156.5]], spd:0.001,
+   v:{h:1.95, hover:1, cap:null, lookAt:[-6,-158], hidden:1,
+      tints:[['HAIR',0x2e6b3a],['Tops_01_CLOTH',0x2e6b3a],['Bottoms_01_CLOTH',0x24492c],
+             ['EyeIris',0x3a6b2a],['SKIN',0xEAD6C0]]},
+   dlg:['Посох звенит там, где мёрзнут. Иди, Свидетель: город большой, полночь одна.']},
+  // семья Судзуки
+  {k:'npc_gaku', n:'Котаро', path:[[-52,-66.5]], spd:0.001,
+   v:{h:1.74, male:1, cap:null, style:'short', hs:{t1:0.7,t2:0.7,t3:0.6}, hsBackOff:1, noStrings:1,
+      hidden:1, lookAt:[-52,-69],
+      tints:[['HAIR',0x5A5464],['Tops_01_CLOTH',0x4A6A5A],['Bottoms_01_CLOTH',0x3A3A44],
+             ['SKIN',0xE2C0A8]]},
+   dlg:['Табличку у машины видел? «Открыта для Юкиио. Всегда». Дядя сделал её сам — гравером в соседнем квартале.']},
+  {k:'npc_saori', n:'Хару', path:[[-53,-66.8]], spd:0.001,
+   v:{h:1.56, cap:null, dress:1, style:'long', hs:{t1:1.0,t2:1.02,t3:1.24}, hidden:1,
+      lookAt:[-52,-69],
+      tints:[['HAIR',0x99552E],['Onepiece',0x8A5A6A],['Bottoms_01_CLOTH',0x6A5868],
+             ['SKIN',0xEAD2C2]]},
+   dlg:null},
+  {k:'npc_tsuba', n:'Юкиио', path:[[-51,-66.4]], spd:0.001,
+   v:{h:1.16, cap:null, scarf:0xD8A24A, hidden:1, lookAt:[-52,-69],
+      tints:[['HAIR',0x7A5230],['Tops_01_CLOTH',0xC8B494],['Bottoms_01_CLOTH',0x1F2A44],
+             ['SKIN',0xE4C4AA]]},
+   dlg:['Я дошёл до третьего уровня! Сам! Ай не поверила — пришлось показать.']},
+  // студия «двух звёзд»
+  {k:'npc_kenji', n:'Масато', path:[[-20,-142.5]], spd:0.001,
+   v:{h:1.76, male:1, cap:null, style:'short', hs:{t1:0.72,t2:0.72,t3:0.62}, hsBackOff:1, noStrings:1,
+      hidden:1, lookAt:[-20,-139],
+      tints:[['HAIR',0x1D1D22],['Tops_01_CLOTH',0x6B2230],['Bottoms_01_CLOTH',0x2E333A],
+             ['SKIN',0xE2C0A8]]},
+   dlg:['Кот приглашает. То есть: кот терпит. В студии это одно и то же.']},
+  // скупка «Вторая жизнь»
+  {k:'npc_daichi', n:'Тобио', path:[[33.6,-181.4]], spd:0.001,
+   v:{h:1.7, male:1, cap:null, style:'buzz', hs:{t1:0.66,t2:0.66,t3:0.56}, hsBackOff:1, noStrings:1,
+      hidden:1, glasses:true,
+      tints:[['HAIR',0x1D1D22],['Tops_01_CLOTH',0x5A5A66],['Bottoms_01_CLOTH',0x2E2A28],
+             ['SKIN',0xD8B49A]]},
+   dlg:null},
+  {k:'npc_gaku', n:'Продавец', path:[[32.4,-181.2]], spd:0.001,
+   v:{h:1.68, male:1, cap:0xC9A24B, style:'short', hs:{t3:0.8}, noStrings:1, hidden:1,
+      tints:[['HAIR',0x99552E],['Tops_01_CLOTH',0x8A6A3A],['Bottoms_01_CLOTH',0x3A4160],
+             ['SKIN',0xE4C4AA]]},
+   dlg:null},
+  // утро 25 декабря — очередь у витрины
+  {k:'npc_tatsumi', n:'Клерк у кофе', path:[[-14.0,-97.4]], spd:0.001,
+   v:{h:1.74, male:1, cap:null, style:'buzz', hs:{t1:0.7,t2:0.7,t3:0.6}, hsBackOff:1, noStrings:1,
+      hidden:1,
+      tints:[['HAIR',0x1D1D22],['Tops_01_CLOTH',0x1F2A44],['Bottoms_01_CLOTH',0x262A30],
+             ['SKIN',0xE2C0A8]]},
+   dlg:null},
+  {k:'npc_gaku', n:'Второй клерк', path:[[-13.4,-98.2]], spd:0.001,
+   v:{h:1.7, male:1, cap:null, style:'short', hs:{t3:0.78}, hsBackOff:1, noStrings:1,
+      hidden:1,
+      tints:[['HAIR',0x4A3426],['Tops_01_CLOTH',0x6B2230],['Bottoms_01_CLOTH',0x2E333A],
+             ['SKIN',0xD8B49A]]},
+   dlg:null},
+  // дети под полой хантэна
+  {k:'npc_mio', n:'Нужда', path:[[41.2,-195.9]], spd:0.001,
+   v:{h:1.12, cap:null, muffs:0x6A5A50, style:'twin', hidden:1, lookAt:[-6,-158],
+      tints:[['HAIR',0x1D1D22],['Onepiece',0x4A4438],['Bottoms_01_CLOTH',0x3E3830],
+             ['SKIN',0xD8B8A0]]},
+   dlg:null},
+  {k:'npc_tsuba', n:'Невежество', path:[[42.2,-196.3]], spd:0.001,
+   v:{h:1.2, cap:null, hidden:1, lookAt:[34,-182],
+      tints:[['HAIR',0x1D1D22],['Tops_01_CLOTH',0x5A5A62],['Bottoms_01_CLOTH',0x3E3E46],
+             ['SKIN',0xE0C4B0]]},
+   dlg:null},
+  // курьер «Кентакки»
+  {k:'npc_tsuba', n:'Курьер', path:[[33.0,-180.6]], spd:0.001,
+   v:{h:1.3, cap:0xC03A2A, hidden:1, lookAt:[34,-182],
+      tints:[['HAIR',0x1D1D22],['Tops_01_CLOTH',0xC03A2A],['Bottoms_01_CLOTH',0x2E333A],
+             ['SKIN',0xE4C4AA]]},
+   dlg:null}
+);
+// 12 «холодных душ» разноса тепла: существующие горожане
+const WARM12=[
+  {n:'Мина',   r:'Ох… тепло. Как у бабушки в Сендаи. Спасибо, чудо-девочка.'},
+  {n:'Юки',    r:'Тепло! Значит, доживу до распродажи двадцать шестого.'},
+  {n:'Кайто',  r:'…и правда теплее. Ты волшебница или батарейка?'},
+  {n:'Дзюн',   r:'Ух. Пальцы вернулись. Держи посох крепче — он тёплый, как чужой дом.'},
+  {n:'Рё',     r:'Согрел старика. За это какао с меня, если встретимся.'},
+  {n:'Сора',   r:'Ох, тепло идёт до самых ключиц. Спасибо, милая.'},
+  {n:'Кэнджи', r:'Графитовому пальто это не помешало. Но приятно. Держись в тепле.'},
+  {n:'Рэй',    r:'Свет стал ближе… или это твоё тепло? Спасибо.'},
+  {n:'Дайти',  r:'Отец говорил: сочельник сам находит тебя. Тепло — точно само.'},
+  {n:'Мэй из «Неко Няна»', r:'Мяу-спасибо! Омулет подам с тёплым котиком!'},
+  {n:'Кейко',  r:'Тепло! Кот моей фигурки одобряет. И я тоже.'},
+  {n:'Томо',   r:'За прилавком и так тепло, но ваше — душевнее. Спасибо.'}
+];
+// v76: управление состоянием мира — единственная точка переходов глав
+G.worldState='now';
+function setWorldState(s){
+  G.worldState=s;
+  // снег: в «Будущем» остановлен
+  if(G.snow && G.snow.pts) G.snow.pts.visible=(s!=='future');
+  // туман и свет: now — ночь сочельника; future — серый рассвет без снега;
+  // final — утро 25 декабря, город оживает
+  if(!G._fogNow){ G._fogNow={c:G.scene.fog.color.getHex(), n:G.scene.fog.near, f:G.scene.fog.far}; }
+  const P={
+    now:   {fog:[G._fogNow.c, G._fogNow.n, G._fogNow.f], hemi:0.55, moon:0.55, mc:0xa9bde2},
+    future:{fog:[0x8f98a3, 40, 340],                     hemi:0.30, moon:0.26, mc:0xb8c0c8},
+    final: {fog:[0xaab8c8, 80, 640],                     hemi:0.62, moon:0.50, mc:0xd8e0ee}
+  }[s]||{fog:[G._fogNow.c, G._fogNow.n, G._fogNow.f], hemi:0.55, moon:0.55, mc:0xa9bde2};
+  G.scene.fog.color.setHex(P.fog[0]); G.scene.fog.near=P.fog[1]; G.scene.fog.far=P.fog[2];
+  if(G.hemiLight) G.hemiLight.intensity=P.hemi;
+  if(G.sunLight){ G.sunLight.intensity=P.moon; G.sunLight.color.setHex(P.mc); }
+  // HUD: в «Будущем» интерфейс скрыт (нет счётчиков, нет подсказок)
+  const hud=document.getElementById('questhud'), hint=document.getElementById('hint');
+  if(hud) hud.style.display=(s==='future')?'none':'block';
+  if(hint) hint.style.display=(s==='future')?'none':(G._started?'block':'none');
+  // v76: в «Будущем» Куроганэ — молчаливый спутник (речь вернётся в финале)
+  if(s==='future') muteStoryNPC('Куроганэ Эбису');
+  // декорации глав
+  const sp=G.storyProps||{};
+  if(sp.fence) sp.fence.visible=(s==='future');
+  if(sp.graves) sp.graves.visible=(s==='future');
+  if(sp.stool) sp.stool.visible=(s==='future');
+  if(sp.warmWindow) sp.warmWindow.visible=(s!=='future');
+  if(sp.studio) sp.studio.visible=(s!=='future');
+}
+// перенос «молчаливого спутника» (Куроганэ) между точками глав
+function moveStoryNPC(name,x,z,on){
+  const w=G.walkers.find(v=>v.name===name); if(!w) return;
+  w.obj.position.set(x, w.hover?groundAt(x,z)+0.045:groundAt(x,z), z);
+  w.path=[[x,z]];
+  w.obj.visible=!!on;
+  const ti=TALKERS.indexOf(w);
+  if(on && ti<0) TALKERS.push(w);
+  if(!on && ti>=0) TALKERS.splice(ti,1);
+}
+function hideStoryNPC(name){
+  const w=G.walkers.find(v=>v.name===name); if(!w) return;
+  w.obj.visible=false;
+  const ti=TALKERS.indexOf(w); if(ti>=0) TALKERS.splice(ti,1);
+}
+// v76: «немой спутник» — виден, но в разговоры не вступает (Рождество Будущего)
+function muteStoryNPC(name){
+  const w=G.walkers.find(v=>v.name===name); if(!w) return;
+  const ti=TALKERS.indexOf(w); if(ti>=0) TALKERS.splice(ti,1);
+}
+// пропы глав: тёплое окно Судзуки, гирлянда студии, ограда-баннер, могилы, стул
+function buildStoryProps(){
+  const sp={}; G.storyProps=sp;
+  const mkText=(txt,w,h,fs,bg,fg)=>{
+    const c=document.createElement('canvas'); c.width=1024; c.height=Math.round(1024*h/w);
+    const g=c.getContext('2d');
+    g.fillStyle=bg; g.fillRect(0,0,c.width,c.height);
+    g.strokeStyle='rgba(255,255,255,.35)'; g.lineWidth=6; g.strokeRect(6,6,c.width-12,c.height-12);
+    g.fillStyle=fg; g.textAlign='center'; g.textBaseline='middle';
+    g.font='700 '+fs+'px sans-serif';
+    const lines=txt.split('\n');
+    lines.forEach((L,i)=>g.fillText(L, c.width/2, c.height/2+(i-(lines.length-1)/2)*fs*1.25));
+    const tx=new THREE.CanvasTexture(c);
+    const m=new THREE.Mesh(new THREE.PlaneGeometry(w,h),
+      new THREE.MeshBasicMaterial({map:tx}));
+    return m;
+  };
+  const box=(w,h,d,col)=>new THREE.Mesh(new THREE.BoxGeometry(w,h,d),
+    new THREE.MeshLambertMaterial({color:col}));
+  // тёплое окно дома Судзуки (стена Ясукуни z=-69.875, дворик у x=-52)
+  const grpW=new THREE.Group();
+  const win=mkText('СУДЗУКИ\nжил дом с теплом',2.2,1.5,54,'#3a2c20','#ffdf9e');
+  win.position.set(-52,2.5,-69.75); grpW.add(win);
+  const wl=new THREE.PointLight(0xffc98a,0.85,12,2);
+  wl.position.set(-52,2.3,-68.6); grpW.add(wl);
+  const bench=box(1.5,0.45,0.5,0x5a4632); bench.position.set(-52,0.22,-68.2); bench.castShadow=true; grpW.add(bench);
+  const bx1=box(0.55,0.4,0.45,0x8a6a4a); bx1.position.set(-53.1,0.2,-68.0); grpW.add(bx1);
+  const bx2=box(0.5,0.32,0.4,0x9a7a5a); bx2.position.set(-50.9,0.16,-68.3); grpW.add(bx2);
+  sp.warmWindow=grpW;
+  // гирлянда студии «двух звёзд»: красные лампочки + табличка
+  const grpS=new THREE.Group();
+  for(let i=0;i<9;i++){
+    const b=new THREE.Mesh(new THREE.SphereGeometry(0.06,6,5),
+      new THREE.MeshBasicMaterial({color:0xff4040}));
+    b.position.set(-21.4+i*0.35, 2.35+Math.sin(i*1.1)*0.12, -141.7);
+    grpS.add(b);
+  }
+  const sign=mkText('двухзвёздная студия\nвход всегда',1.7,0.9,58,'#2a1014','#ff9a8a');
+  sign.position.set(-20,1.9,-141.8); grpS.add(sign);
+  const sl=new THREE.PointLight(0xff6a5a,0.5,8,2);
+  sl.position.set(-20,2.2,-140.8); grpS.add(sl);
+  sp.studio=grpS;
+  // ограда-пустырь с баннером (только «Будущее»)
+  const grpF=new THREE.Group();
+  for(let i=0;i<5;i++){
+    const p=box(0.09,1.5,0.09,0x5a6068);
+    p.position.set(40.4+i*0.8, 0.75, -193.0+(i%2?0.06:-0.06)); grpF.add(p);
+  }
+  const banner=mkText('ЗДЕСЬ БУДЕТ 24-ЭТАЖНЫЙ ТОРГОВЫЙ ЦЕНТР «СИНСЭЙ»\nОТКРЫТИЕ В СЕНТЯБРЕ · впечатления вместо лавок',4.0,1.1,44,'#565e68','#e8ecf2');
+  banner.position.set(42.0,1.15,-192.92); grpF.add(banner);
+  const sheet=box(3.6,0.02,1.6,0x8a929c); sheet.position.set(43.6,0.01,-195.2); grpF.add(sheet);
+  sp.fence=grpF;
+  // кладбищенский сад: три камня (западная окраина, среди деревьев)
+  const grpG=new THREE.Group();
+  const stone=(x,z,rot)=>{ const m=box(0.8,1.1,0.16,0x7a7f88);
+    m.position.set(x,0.55,z); m.rotation.y=rot; m.castShadow=true; grpG.add(m); return m; };
+  stone(-152.2,-96.8,0.06);
+  stone(-150.8,-97.3,-0.05);
+  stone(-153.5,-97.1,0.1);
+  const name=mkText('КУРОГАНЭ ЭБИСУ\n1959 — 2033',0.72,0.5,72,'#8a8f98','#2e343c');
+  name.position.set(-152.2,0.72,-96.66); name.rotation.y=0.06; grpG.add(name);
+  const rose=box(0.3,0.22,0.3,0x8a3a4a); rose.position.set(-150.7,0.11,-97.1); grpG.add(rose);
+  const toy=box(0.22,0.14,0.12,0xC03A2A); toy.position.set(-153.4,0.07,-96.8); grpG.add(toy);
+  grpG.position.y=groundAt(-152,-96.5);   // v76: посадка на рельеф окраины
+  sp.graves=grpG;
+  // детский стул у машины (только «Будущее», сцена 3-2)
+  const st=new THREE.Group();
+  const seat=box(0.3,0.05,0.3,0x9a6a3a); seat.position.y=0.32; st.add(seat);
+  const b1=box(0.05,0.32,0.05,0x8a5a32); b1.position.set(-0.12,0.16,-0.12); st.add(b1);
+  const b2=box(0.05,0.32,0.05,0x8a5a32); b2.position.set(0.12,0.16,-0.12); st.add(b2);
+  const b3=box(0.05,0.32,0.05,0x8a5a32); b3.position.set(-0.12,0.16,0.12); st.add(b3);
+  const b4=box(0.05,0.32,0.05,0x8a5a32); b4.position.set(0.12,0.16,0.12); st.add(b4);
+  st.position.set(-51.3,0,-66.2); st.rotation.y=0.4;
+  sp.stool=st;
+  for(const g of [sp.warmWindow,sp.studio,sp.fence,sp.graves,sp.stool]) G.scene.add(g);
+  return sp;
+}
+// «Искра Свидетеля» — подарок духов в финале
+function spawnWitnessSpark(){
+  const s=makeSpark(36.0,-179.5,true);
+  s.userData.line='✦ Искра Свидетеля: фонарик тепла. Светит не ярко — но в тёмных переулках разных миров его хватает.';
+  s.userData.witness=true;
+  G.sparks.push(s);
+  if(window.DQ_SFX) DQ_SFX.bell();
+}
+
 function updateQuest(){
   if(!G.quest.init) return;
   const t=performance.now()/1000;
@@ -9293,7 +10366,14 @@ function updateQuest(){
         if(s.userData.mem) showMemoryPhoto(s.userData.mem, s.userData.line);
         if(window.DQ_SFX) DQ_SFX.chime(Math.min(6,(G.quest.song1Got||0)));
         const q=G.quest;
-        if(q.stage===5){
+        // v76: Искра Свидетеля — финал эпилога
+        if(s.userData.witness && q.stage===33){
+          q.stage=34;
+          questToast('✦ Искра Свидетеля — теперь она всегда с тобой. Спасибо, Давина.', 8000);
+          if(window.DQ_SFX) DQ_SFX.bell();
+          G.marker.visible=false;
+          setObj('ЭПИЛОГ · Акихабара живёт. Аркада, разговоры, снег — всё твоё, Свидетель');
+        } else if(q.stage===5){
           q.song1Got=(q.song1Got||0)+1;
           if(q.song1Got>=5){
             // все пять — финальная СЦЕНА главы: монолог духа субтитрами
@@ -9354,19 +10434,142 @@ function updateQuest(){
   } else if(q.stage===5){
     setObj('Соберите воспоминания Духа прошлого вокруг ёлки (✦ '+(q.song1Got||0)+'/5)');
   } else if(q.stage===7){
-    // v71: стадия 7 стала НАВИГАЦИЕЙ, а не тупиком «побудьте в городе»:
-    // 1) маркер и цель ведут к Духу будущего; 2) после разговора с ним —
-    // свободная прогулка с ЖИВЫМ счётчиком оставшихся искр (обновляется каждый кадр)
+    // v71: стадия 7 — навигация свободной прогулки; v76: когда игрок готов,
+    // возвращается к ёлке — начинается ПЕСНЬ ВТОРАЯ (Дух Настоящего).
+    // Чтобы прогулка состоялась: сначала надо УЙТИ от ёлки дальше 25 м,
+    // иначе сцена стартует мгновенно после разговора с Духом будущего.
     if(q.freeRoam){
-      setObj('Прогуляйтесь по сочельнику: соберите искры (осталось '+countFreeSparks()+') и поговорите с жителями города');
+      setObj('Прогуляйтесь по сочельнику: соберите искры (осталось '+countFreeSparks()+') и поговорите с жителями города. К полночи вернитесь к главной ёлке');
+      const dx=TREE_POS[0]-pz.x, dz=TREE_POS[1]-pz.z, dd=dx*dx+dz*dz;
+      if(dd>625) q._leftTree=true;
+      if(q._leftTree && dd<64 && !DQ_SCN.isActive()){
+        q.stage=8;
+        G.marker.visible=false;
+        DQ_SCN.play(SCN_SONG2_START);
+      }
     } else {
       setObj('Поговорите с Духом будущего у главной ёлки (E)');
+    }
+  } else if(q.stage===9){
+    // v76 «Разнос тепла»: посох звенит сам — подойди вплотную к 12 душам
+    if(!q._heatWalkers){
+      q._heatWalkers=WARM12.map(w=>({n:w.n, r:w.r, w:G.walkers.find(v=>v.name===w.n)}));
+    }
+    for(const h of q._heatWalkers){
+      if(q.heat[h.n] || !h.w) continue;
+      const dx=h.w.obj.position.x-pz.x, dz=h.w.obj.position.z-pz.z;
+      if(dx*dx+dz*dz<2.7*2.7){
+        q.heat[h.n]=1; q.heatGot=(q.heatGot||0)+1;
+        questToast('✦ Посох звенит! '+h.n+': «'+h.r+'»', 5200);
+        if(window.DQ_SFX) DQ_SFX.chime(Math.min(6, q.heatGot));
+        setObj('Разнос тепла (✦ '+q.heatGot+'/12) — ищите тех, кто мёрзнет: улицы, витрины, лавка');
+        if(q.heatGot>=12){
+          q.stage=10;
+          moveStoryNPC('Куроганэ Эбису', -50.6, -65.0, true);
+          DQ_SCN.play(SCN_SONG2_SUZUKI);
+        }
+      }
+    }
+  } else if(q.stage===11){
+    setObj('Двухзвёздная студия — переулок у Radio Kaikan (маркер укажет)');
+    const dx=-20-pz.x, dz=-142-pz.z;
+    if(dx*dx+dz*dz<42 && !DQ_SCN.isActive()){
+      q.stage=12;
+      moveStoryNPC('Куроганэ Эбису', -21.6, -140.6, true);
+      G.marker.visible=false;
+      DQ_SCN.play(SCN_SONG2_STUDIO);
+    }
+  } else if(q.stage===13){
+    setObj('«Кто-то должен быть на посту» — у путей за виадуком (маркер)');
+    const dx=26-pz.x, dz=-198-pz.z;
+    if(dx*dx+dz*dz<81 && !DQ_SCN.isActive()){
+      q.stage=14;
+      moveStoryNPC('Куроганэ Эбису', 24.0, -197.5, true);
+      G.marker.visible=false;
+      DQ_SCN.play(SCN_SONG2_POST);
+    }
+  } else if(q.stage===15){
+    setObj('Переулок за лавкой — там, кого ты не хотел видеть (маркер)');
+    const dx=41.5-pz.x, dz=-195-pz.z;
+    if(dx*dx+dz*dz<42 && !DQ_SCN.isActive()){
+      q.stage=16;
+      moveStoryNPC('Куроганэ Эбису', 40.5, -194.0, true);
+      G.marker.visible=false;
+      DQ_SCN.play(SCN_SONG2_CHILDREN);
+    }
+  } else if(q.stage===17){
+    // ПЕСНЬ ТРЕТЬЯ: серое утро, HUD скрыт — только маркер ведёт
+    const dx=-13.5-pz.x, dz=-97.5-pz.z;
+    if(dx*dx+dz*dz<36 && !DQ_SCN.isActive()){
+      q.stage=18;
+      moveStoryNPC('Куроганэ Эбису', -15.0, -99.0, true);
+      G.marker.visible=false;
+      DQ_SCN.play(SCN_SONG3_QUEUE);
+    }
+  } else if(q.stage===19){
+    const dx=33-pz.x, dz=-181-pz.z;
+    if(dx*dx+dz*dz<49 && !DQ_SCN.isActive()){
+      q.stage=20;
+      moveStoryNPC('Куроганэ Эбису', 30.6, -181.4, true);
+      G.marker.visible=false;
+      DQ_SCN.play(SCN_SONG3_PAWN);
+    }
+  } else if(q.stage===21){
+    const dx=-52-pz.x, dz=-66-pz.z;
+    if(dx*dx+dz*dz<49 && !DQ_SCN.isActive()){
+      q.stage=22;
+      moveStoryNPC('Куроганэ Эбису', -51.8, -65.2, true);
+      G.marker.visible=false;
+      DQ_SCN.play(SCN_SONG3_CHAIR);
+    }
+  } else if(q.stage===23){
+    const dx=42-pz.x, dz=-193-pz.z;
+    if(dx*dx+dz*dz<42 && !DQ_SCN.isActive()){
+      q.stage=24;
+      moveStoryNPC('Куроганэ Эбису', 41.5, -192.5, true);
+      G.marker.visible=false;
+      DQ_SCN.play(SCN_SONG3_LOT);
+    }
+  } else if(q.stage===25){
+    const dx=-152-pz.x, dz=-96.5-pz.z;
+    if(dx*dx+dz*dz<81 && !DQ_SCN.isActive()){
+      q.stage=26;
+      moveStoryNPC('Куроганэ Эбису', -151.6, -95.0, true);
+      G.marker.visible=false;
+      DQ_SCN.play(SCN_SONG3_GRAVE);
+    }
+  } else if(q.stage===27){
+    // ПЕСНЬ ЧЕТВЁРТАЯ: 25 декабря — город оживает
+    const dx=34-pz.x, dz=-182-pz.z;
+    if(dx*dx+dz*dz<49 && !DQ_SCN.isActive()){
+      q.stage=28;
+      moveStoryNPC('Куроганэ Эбису', 34.0, -181.0, true);
+      G.marker.visible=false;
+      DQ_SCN.play(SCN_SONG4_MORNING);
+    }
+  } else if(q.stage===29){
+    const dx=-20-pz.x, dz=-142-pz.z;
+    if(dx*dx+dz*dz<42 && !DQ_SCN.isActive()){
+      q.stage=30;
+      moveStoryNPC('Куроганэ Эбису', -22.0, -140.5, true);
+      G.marker.visible=false;
+      DQ_SCN.play(SCN_SONG4_STUDIO);
+    }
+  } else if(q.stage===31){
+    const dx=34-pz.x, dz=-182-pz.z;
+    if(dx*dx+dz*dz<49 && !DQ_SCN.isActive()){
+      q.stage=32;
+      moveStoryNPC('Куроганэ Эбису', 34.6, -181.0, true);
+      G.marker.visible=false;
+      DQ_SCN.play(SCN_SONG4_FINALE);
     }
   }
 }
 function initQuest(){
   G.sparks=G.sparks||[];
   questHUD();
+  buildStoryProps();          // v76: пропы глав (окно Судзуки, студия, ограда, могилы, стул)
+  setWorldState('now');       // v76: исходное состояние мира — ночь сочельника
   makeShop();
   // v50: пристройка-«коробка» перед станцией удалена — лавка встроена в пролёт
   // восточного крыла станции (makeStation), фасад — общий со станцией
@@ -9534,6 +10737,33 @@ function addCarolers(){
     const dx=px.x-CAROLER_POS[0], dz=px.z-CAROLER_POS[1];
     if(dx*dx+dz*dz<11*11 && window.DQ_SFX){ DQ_SFX.bells(); st.next=6+Math.random()*6; }
     else st.next=1.5;
+  }});
+  // v75: хор ПОЁТ при приближении (триггер по расстоянию, с гистерезисом):
+  // дети раскачиваются вразнобой и подпрыгивают в такт, DQ_SFX.carol ведёт
+  // мелодию; ушли дальше — хор замолчал и стоит спокойно
+  const sing={kids:[], on:false};
+  G.movers.push({update(){
+    if(!sing.kids.length){
+      for(const n of ['Аки','Саки','Рэн','Юта']){
+        const w=G.walkers.find(x=>x.name===n);
+        if(w) sing.kids.push({w, ph:(sing.kids.length%4)*1.57});
+      }
+      if(!sing.kids.length) return;
+    }
+    const dx=G.player.pos.x-CAROLER_POS[0], dz=G.player.pos.z-CAROLER_POS[1];
+    const d2=dx*dx+dz*dz;
+    if(!sing.on && d2<15*15){ sing.on=true; if(window.DQ_SFX) DQ_SFX.carol(true); }
+    else if(sing.on && d2>19*19){
+      sing.on=false; if(window.DQ_SFX) DQ_SFX.carol(false);
+      for(const k of sing.kids) k.w.obj.rotation.z=0;
+    }
+    if(!sing.on) return;
+    const t=performance.now()/1000;
+    for(const k of sing.kids){
+      if(!k.w.obj.visible) continue;
+      k.w.obj.rotation.z=Math.sin(t*2*Math.PI*0.55+k.ph)*0.05;
+      k.w.obj.position.y+=Math.abs(Math.sin(t*2*Math.PI*1.1+k.ph))*0.02;
+    }
   }});
 }
 
